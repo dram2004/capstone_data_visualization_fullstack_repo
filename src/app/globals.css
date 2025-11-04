@@ -1,0 +1,68 @@
+:root {
+  --background: #ffffff;
+  --foreground: #171717;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0a0a0a;
+    --foreground: #ededed;
+  }
+}
+
+html,
+body {
+  max-width: 100vw;
+  overflow-x: hidden;
+}
+
+/* --- MERGED and CORRECTED body rule --- */
+body {
+  /* Keep the color from the first rule */
+  color: var(--foreground);
+
+  /* Remove the conflicting 'background: var(--background);' */
+  /* Remove the conflicting 'font-family: Arial, ...;' */
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+
+  /* Keep all the background styles from the second rule */
+  background-image: url('/background.jpg'); /* Assumes your image is in public/background.jpg */
+  background-size: cover; /* Cover the entire page */
+  background-repeat: no-repeat; /* Don't repeat the image */
+  background-attachment: fixed; /* Keep background fixed during scroll */
+  background-position: center center; /* Center the image */
+}
+/* --- END MERGED body rule --- */
+
+
+* {
+  box-sizing: border-box;
+  padding: 0;
+  margin: 0;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  html {
+    color-scheme: dark;
+  }
+}
+
+
+/* Optional: Add a subtle overlay to make text more readable */
+body::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: rgba(0, 0, 0, 0.5); /* Adjust opacity (0.0 to 1.0) */
+  z-index: -1; /* Place overlay behind content */
+}
+
