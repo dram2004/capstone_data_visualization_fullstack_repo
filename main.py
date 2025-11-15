@@ -32,7 +32,7 @@ backend_app = FastAPI(
 origins = [
     "http://localhost:3000",
     "http://10.244.231.159:3000",
-    "https://606b0fd7ebcd.ngrok-free.app"  #ngrok url to test APN
+    "https://3f50d865fbd4.ngrok-free.app"  #ngrok url to test APN
 ]
 
 backend_app.add_middleware(
