@@ -2,6 +2,8 @@ import { Montserrat } from 'next/font/google';
 import './globals.css';
 import ThemeRegistry from '@/components/ThemeRegistry';
 import { AuthProvider } from '@/context/AuthContext';
+import { NotificationProvider } from '@/context/NotificationContext';
+import EmergencyModal from '@/components/EmergencyModal';
 
 const montserrat = Montserrat({
   subsets: ['latin'],
@@ -38,12 +40,17 @@ export const viewport = {
 
 export default function RootLayout({ children }) {
   return (
-    // The <head> tag is now generated automatically by Next.js
-    // from the metadata and viewport objects above.
     <html lang="en" className={montserrat.variable}>
       <body>
         <AuthProvider>
-          <ThemeRegistry>{children}</ThemeRegistry>
+          {/* 2. Wrap the app in the NotificationProvider */}
+          <NotificationProvider>
+            <ThemeRegistry>
+              {children}
+              {/* 3. Add the Modal component here */}
+              <EmergencyModal />
+            </ThemeRegistry>
+          </NotificationProvider>
         </AuthProvider>
       </body>
     </html>

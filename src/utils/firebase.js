@@ -1,6 +1,6 @@
 // IMPORTS: only need initialize app and getMessaging, and getToken functions from Firebase SDK
 import { initializeApp } from 'firebase/app';
-import { getMessaging, getToken, isSupported } from 'firebase/messaging';
+import { getMessaging, getToken, isSupported, onMessage } from 'firebase/messaging';
 
 // firebase config object: This tells SDK which Firebase Project to connect to, this config is found in firebase console
 const firebaseConfig = {
@@ -78,6 +78,21 @@ const registerServiceWorker = async () => {
         });
     }
   }
+};
+
+// This function will be called by our React app to set up the foreground listener
+export const onForegroundMessage = (callback) => {
+  const getMsging = async () => {
+    const messagingInstance = await getMessagingInstance();
+    if (messagingInstance) {
+      // Set up the listener
+      onMessage(messagingInstance, (payload) => {
+        console.log('Foreground message received: ', payload);
+        callback(payload); // Pass the message payload to our React app
+      });
+    }
+  };
+  getMsging();
 };
 
 // Call the function to register the service worker
