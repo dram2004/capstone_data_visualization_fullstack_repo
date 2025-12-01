@@ -1,6 +1,7 @@
 # main.py
 import os
 import datetime
+import time
 from fastapi import FastAPI, HTTPException, Depends, Security, status
 from pydantic import BaseModel
 from dotenv import load_dotenv
@@ -27,6 +28,7 @@ origins = [
     "http://localhost:3000",
     "http://10.244.231.159:3000", # Your phone's IP
     # Add your ngrok URL here if you use it
+    "https://7400c6af8b1b.ngrok-free.app"
 ]
 backend_app.add_middleware(
     CORSMiddleware,
@@ -110,9 +112,24 @@ async def log_2_DB(measurement: str, tags: dict, fields: dict, timestamp: Option
         print(f"Error logging to InfluxDB: {e}")
 
 async def send_FCM_alert(token: str, user_id: str, location: str):
-    # ... (same as your current file) ...
     try:
-        message = messaging.Message(data={"title": "🚨 EMERGENCY: Fall Detected! 🚨", "body": f"A potential fall has been detected for user {user_id} near {location}."}, token=token)
+        # Capture precise send time
+        send_time_ms = str(int(time.time() * 1000))
+        print(f"--- LATENCY TEST: Sending alert at {send_time_ms} ms ---")
+        # build notification message
+        message = messaging.Message(
+            data={
+                "title": "🚨 EMERGENCY: Fall Detected! 🚨",
+                "body": f"A potential fall has been detected for user {user_id} near {location}.",
+                "sent_timestamp": send_time_ms # <--- ADD THIS FIELD
+            },
+            android=messaging.AndroidConfig(priority="high"),
+            apns=messaging.APNSConfig(
+                payload=messaging.APNSPayload(aps=messaging.Aps(content_available=True)),
+                headers={"apns-priority": "10"}
+            ),
+            token=token,
+        )
         response = messaging.send(message)
         print(f"Successfully sent FCM message: {response}")
         return response
@@ -335,14 +352,81 @@ async def get_fall_log(hours: int = 24, user_data: Dict[str, Any] = Depends(get_
         print(f"Error querying fall log: {e}") # Added logging
         raise HTTPException(status_code=500, detail="Error fetching fall log")
 
-# Note: The "longest duration" query is extremely complex in Flux.
-# For a presentation, it's better to calculate this on the client-side
-# from the /api/v1/query/posture-transitions data.
-# We will create a simple mock endpoint for it for now.
 @backend_app.get("/api/v1/query/activity-stats", response_model=List[ActivityStat])
 async def get_activity_stats(hours: int = 24, user_data: Dict[str, Any] = Depends(get_current_user)):
-    """MOCK: Returns fake activity stats."""
-    return [
-        {"description": "Longest time spent laying", "value": f"{random.randint(6,9)}h {random.randint(0,59)}m"},
-        {"description": "Longest time spent sitting", "value": f"{random.randint(2,5)}h {random.randint(0,59)}m"}
-    ]
+    """
+    Calculates the longest continuous duration spent in each posture 
+    based on REAL data from InfluxDB.
+    """
+    user_id = user_data.get("uid")
+    
+    # 1. Fetch raw posture data for the time range
+    flux_query = f'''
+    from(bucket: "{influx_bucket}")
+      |> range(start: -{hours}h)
+      |> filter(fn: (r) => r["_measurement"] == "posture")
+      |> filter(fn: (r) => r["user_id"] == "{user_id}")
+      |> sort(columns: ["_time"])
+    '''
+    
+    try:
+        result = query_api.query(org=influx_org, query=flux_query)
+        points = []
+        for table in result:
+            for r in table.records:
+                points.append({"time": r.get_time(), "value": r.get_value()})
+        
+        # If no data, return zeros
+        if not points:
+             return [
+                {"description": "Longest time spent laying", "value": "0h 0m"},
+                {"description": "Longest time spent sitting", "value": "0h 0m"},
+                {"description": "Longest time spent standing", "value": "0h 0m"}
+            ]
+
+        # 2. Python Logic: Calculate max streaks
+        # 0=Laying, 1=Sitting, 2=Standing
+        max_durations = {0: datetime.timedelta(0), 1: datetime.timedelta(0), 2: datetime.timedelta(0)}
+        
+        current_posture = points[0]['value']
+        start_time = points[0]['time']
+        
+        for i in range(1, len(points)):
+            p = points[i]
+            # If posture changed, we end the current "streak"
+            if p['value'] != current_posture:
+                duration = p['time'] - start_time
+                
+                # Check if this was the longest streak so far for this posture
+                if duration > max_durations.get(current_posture, datetime.timedelta(0)):
+                    max_durations[current_posture] = duration
+                
+                # Start tracking the new streak
+                current_posture = p['value']
+                start_time = p['time']
+                
+        # Handle the final streak (from the last change until the last data point)
+        last_duration = points[-1]['time'] - start_time
+        if last_duration > max_durations.get(current_posture, datetime.timedelta(0)):
+             max_durations[current_posture] = last_duration
+
+        # 3. Helper to format "1h 30m"
+        def format_duration(td):
+            total_seconds = int(td.total_seconds())
+            hours = total_seconds // 3600
+            minutes = (total_seconds % 3600) // 60
+            return f"{hours}h {minutes}m"
+
+        return [
+            {"description": "Longest time spent laying", "value": format_duration(max_durations[0])},
+            {"description": "Longest time spent sitting", "value": format_duration(max_durations[1])},
+            {"description": "Longest time spent standing", "value": format_duration(max_durations[2])}
+        ]
+
+    except Exception as e:
+        print(f"Error calculating activity stats: {e}")
+        # Return empty stats on error so dashboard doesn't crash
+        return [
+            {"description": "Longest time spent laying", "value": "Error"},
+            {"description": "Longest time spent sitting", "value": "Error"}
+        ]
