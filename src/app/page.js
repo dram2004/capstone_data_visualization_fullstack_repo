@@ -1,7 +1,7 @@
 // src/app/page.js
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { useRouter } from 'next/navigation';
 import axiosInstance from '@/utils/axiosInstance';
@@ -17,10 +17,11 @@ import 'chartjs-adapter-date-fns';
 
 // MUI
 import {
-  AppBar, Toolbar, Container, Typography, Box, Grid, Paper, Card,
+  AppBar, Toolbar, Typography, Box, Paper, Card,
   CardContent, CircularProgress, Alert, Tabs, Tab, Button,
   Select, MenuItem, FormControl, InputLabel, List, ListItem, ListItemText,
-  Table, TableBody, TableCell, TableContainer, TableHead, TableRow
+  Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
+  Grid 
 } from '@mui/material';
 import Link from 'next/link';
 
@@ -39,7 +40,7 @@ export default function DashboardPage() {
 
   // --- State ---
   const [errorMsg, setErrorMsg] = useState('');
-  const [timeRange, setTimeRange] = useState(24); // Default 24 hours
+  const [timeRange, setTimeRange] = useState(24);
   
   // Data state
   const [latestPosture, setLatestPosture] = useState(null);
@@ -61,7 +62,6 @@ export default function DashboardPage() {
   // --- Data Fetching Effect ---
   useEffect(() => {
     if (currentUser) {
-      // 1. Initialize Notifications (no change, runs in background)
       const initializeNotifications = async () => {
         try {
           const token = await getFirebaseToken();
@@ -72,19 +72,11 @@ export default function DashboardPage() {
         } catch (err) { console.error('FCM registration failed:', err); }
       };
       
-      // 2. Fetch all dashboard data based on timeRange
       const fetchData = async () => {
         setLoading(true);
         setErrorMsg('');
         try {
-          // Fetch all data in parallel
-          const [
-            transRes,
-            latestRes,
-            percentRes,
-            fallRes,
-            statsRes
-          ] = await Promise.all([
+          const [transRes, latestRes, percentRes, fallRes, statsRes] = await Promise.all([
             axiosInstance.get(`/api/v1/query/posture-transitions?hours=${timeRange}`),
             axiosInstance.get(`/api/v1/query/latest-posture`),
             axiosInstance.get(`/api/v1/query/posture-percentage?hours=${timeRange}`),
@@ -92,36 +84,28 @@ export default function DashboardPage() {
             axiosInstance.get(`/api/v1/query/activity-stats?hours=${timeRange}`)
           ]);
 
-          // Set latest posture
           setLatestPosture(latestRes.data ? postureMap[latestRes.data.value] : "N/A");
 
-          // Format data for Posture Transition chart
           setPostureTransitions({
             labels: transRes.data.map(p => new Date(p.time)),
             datasets: [{
               label: 'Posture',
-              data: transRes.data.map(p => p.value), // 0, 1, or 2
+              data: transRes.data.map(p => p.value),
               backgroundColor: transRes.data.map(p => postureColors[p.value]),
               borderColor: transRes.data.map(p => postureColors[p.value]),
-              stepped: true, // This creates the blocky transition look
+              stepped: true,
             }]
           });
 
-          // Format data for Posture Percentage chart
           setPosturePercentage({
             labels: percentRes.data.map(p => p.posture),
             datasets: [{
               label: '% of Time',
               data: percentRes.data.map(p => p.percentage),
-              backgroundColor: [
-                postureColors[0], // Laying
-                postureColors[1], // Sitting
-                postureColors[2], // Standing
-              ],
+              backgroundColor: [postureColors[0], postureColors[1], postureColors[2]],
             }]
           });
 
-          // Set Fall Log & Activity Stats
           setFallLog(fallRes.data);
           setActivityStats(statsRes.data);
 
@@ -135,31 +119,23 @@ export default function DashboardPage() {
       initializeNotifications();
       fetchData();
     }
-  }, [currentUser, timeRange]); // Re-fetch data if currentUser or timeRange changes
+  }, [currentUser, timeRange]);
 
   // --- Chart Options ---
   const transitionChartOptions = {
     responsive: true, maintainAspectRatio: false,
     scales: {
       x: { type: 'time', time: { unit: 'hour', displayFormats: { hour: 'HH:mm' } } },
-      y: {
-        ticks: {
-          stepSize: 1,
-          callback: (value) => postureMap[value] // 0 -> Laying, etc.
-        },
-        min: -0.5, max: 2.5 // So labels don't get cut off
-      }
+      y: { ticks: { stepSize: 1, callback: (value) => postureMap[value] }, min: -0.5, max: 2.5 }
     },
     plugins: { legend: { display: false } }
   };
 
   const percentageChartOptions = {
-    indexAxis: 'y', // Make it a horizontal bar chart
-    responsive: true, maintainAspectRatio: false,
+    indexAxis: 'y', responsive: true, maintainAspectRatio: false,
     plugins: { legend: { display: false } }
   };
 
-  // --- Loading/Auth Screen ---
   if (!currentUser || loading) {
     return (
       <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh' }}>
@@ -168,9 +144,8 @@ export default function DashboardPage() {
     );
   }
 
-  // --- Render Dashboard ---
   return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
+    <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: '100vh', width: '100%' }}>
       {/* --- Navigation Bar --- */}
       <AppBar position="static">
         <Toolbar>
@@ -186,53 +161,48 @@ export default function DashboardPage() {
       </AppBar>
 
       {/* --- Main Content Area --- */}
-      <Container maxWidth="xl" component="main" sx={{ mt: 4, mb: 4, flexGrow: 1 }}>
+      <Box component="main" sx={{ flexGrow: 1, p: { xs: 2, md: 4 }, width: '100%' }}>
          {errorMsg && ( <Alert severity="error" sx={{ mb: 2 }}> {errorMsg} </Alert> )}
 
         {/* --- Time Range Selector --- */}
         <Box sx={{ mb: 2, display: 'flex', justifyContent: 'flex-end' }}>
           <FormControl sx={{ minWidth: 200 }} size="small">
             <InputLabel>Time Range</InputLabel>
-            <Select
-              value={timeRange}
-              label="Time Range"
-              onChange={(e) => setTimeRange(e.target.value)}
-            >
+            <Select value={timeRange} label="Time Range" onChange={(e) => setTimeRange(e.target.value)}>
               <MenuItem value={1}>Last 1 Hour</MenuItem>
               <MenuItem value={3}>Last 3 Hours</MenuItem>
               <MenuItem value={6}>Last 6 Hours</MenuItem>
               <MenuItem value={12}>Last 12 Hours</MenuItem>
               <MenuItem value={24}>Last 24 Hours</MenuItem>
+              <MenuItem value={168}>Last 7 Days</MenuItem>
             </Select>
           </FormControl>
         </Box>
 
         {/* --- Main Grid --- */}
-        <Grid container spacing={3}>
+        {/* Used 'justifyContent="center"' to center content on huge screens if it doesn't fill */}
+        <Grid container spacing={3} justifyContent="center"> 
+          
           {/* --- Left Column (Stats) --- */}
-          <Grid xs={12} md={3} container spacing={3} direction="column">
-            <Grid>
-              <Card>
+          <Grid item xs={12} md={3} container spacing={3} direction="column">
+            <Grid item>
+              <Card sx={{ height: '100%' }}>
                 <CardContent>
-                  <Typography sx={{ fontSize: 14 }} color="text.secondary" gutterBottom>
-                    Most Recent Posture
-                  </Typography>
-                  <Typography variant="h4" component="div">
-                    {latestPosture}
-                  </Typography>
+                  <Typography sx={{ fontSize: 14 }} color="text.secondary" gutterBottom>Most Recent Posture</Typography>
+                  <Typography variant="h4" component="div">{latestPosture}</Typography>
                 </CardContent>
               </Card>
             </Grid>
-            <Grid>
-              <Paper sx={{ p: 2, height: 250 }}>
+            <Grid item>
+              <Paper sx={{ p: 2, height: '35vh', minHeight: 300 }}> {/* Increased height */}
                 <Typography variant="h6" gutterBottom>Posture Breakdown</Typography>
-                <Box sx={{ height: '200px' }}>
+                <Box sx={{ height: '90%' }}>
                   {posturePercentage ? <Bar options={percentageChartOptions} data={posturePercentage} /> : <CircularProgress />}
                 </Box>
               </Paper>
             </Grid>
-            <Grid>
-              <Paper sx={{ p: 2 }}>
+            <Grid item>
+              <Paper sx={{ p: 2, height: '100%' }}>
                 <Typography variant="h6" gutterBottom>Activity Stats</Typography>
                 <List dense>
                   {activityStats.map((stat, i) => (
@@ -246,17 +216,17 @@ export default function DashboardPage() {
           </Grid>
           
           {/* --- Right Column (Charts/Logs) --- */}
-          <Grid xs={12} md={9} container spacing={3} direction="column">
-            <Grid>
-              <Paper sx={{ p: 2, height: 300 }}>
+          <Grid item xs={12} md={9} container spacing={3} direction="column">
+            <Grid item>
+              <Paper sx={{ p: 2, height: '40vh', minHeight: 400 }}> {/* Increased height significantly */}
                 <Typography variant="h6" gutterBottom>Posture Transitions (Last {timeRange}h)</Typography>
-                <Box sx={{ height: '250px' }}>
+                <Box sx={{ height: '90%' }}>
                   {postureTransitions ? <Line options={transitionChartOptions} data={postureTransitions} /> : <CircularProgress />}
                 </Box>
               </Paper>
             </Grid>
-            <Grid>
-              <Paper sx={{ p: 2, height: 300, display: 'flex', flexDirection: 'column' }}>
+            <Grid item>
+              <Paper sx={{ p: 2, height: '35vh', minHeight: 350, display: 'flex', flexDirection: 'column' }}> {/* Increased height */}
                 <Typography variant="h6" gutterBottom>Recent Fall Alerts (Last {timeRange}h)</Typography>
                 <TableContainer sx={{ flexGrow: 1, overflowY: 'auto' }}>
                   <Table stickyHeader size="small">
@@ -284,12 +254,13 @@ export default function DashboardPage() {
             </Grid>
           </Grid>
         </Grid>
-      </Container>
+      </Box>
+      
       {/* --- Footer --- */}
-       <Box component="footer" sx={{ p: 2, mt: 'auto', backgroundColor: 'rgba(30, 30, 30, 0.7)' }}>
-        <Container maxWidth="lg">
-          <Typography variant="body2" color="text.secondary" align="center"> GuardianSense System Status: Checking... </Typography>
-        </Container>
+      <Box component="footer" sx={{ p: 2, mt: 'auto', backgroundColor: 'rgba(30, 30, 30, 0.7)' }}>
+        <Typography variant="body2" color="text.secondary" align="center">
+            GuardianSense System Status: Checking...
+        </Typography>
       </Box>
     </Box>
   );
