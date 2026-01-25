@@ -19,26 +19,30 @@ from firebase_admin import credentials, messaging, auth, firestore
 from typing import List, Dict, Any, Optional
 import random
 
+# import firebase credentials helper
+from firebase_setup import get_firebase_credentials
+
 # --- Load Config ---
 load_dotenv()
 backend_app = FastAPI(title="GuardianSense Backend API", version="1.0.0")
 
 # --- CORS ---
-origins = [
-    "http://localhost:3000",
-    "http://10.244.231.159:3000", # Your phone's IP
-    # Add your ngrok URL here if you use it
-    "https://7400c6af8b1b.ngrok-free.app"
-]
-backend_app.add_middleware(
+# origins = [
+#     "http://localhost:3000",
+#     "http://10.244.231.159:3000", # Your phone's IP
+#     # Add your ngrok URL here if you use it
+#     "https://7ec85d807176.ngrok-free.app"
+# ]
+backend_app.add_middleware( # allows all origins (at least till after migration)
     CORSMiddleware,
-    allow_origins=origins,
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 # --- Service Initialization ---
+# InfluxDB setup
 influx_url = os.getenv("INFLUXDB_URL")
 influx_token = os.getenv("INFLUXDB_TOKEN")
 influx_org = "dev team"
@@ -52,10 +56,11 @@ try:
 except Exception as e:
     print(f"Error connecting to InfluxDB: {e}")
     client = None
-
+# firebase setup
 try:
-    user_cred = credentials.Certificate("emergency-notif-guardiansense-firebase-PK.json")
-    firebase_admin.initialize_app(user_cred)
+    user_cred = get_firebase_credentials()
+    if not firebase_admin._apps:
+        firebase_admin.initialize_app(user_cred)
     db = firestore.client()
     print("Successfully connected to Firebase Admin & Firestore.")
 except Exception as e:
@@ -169,7 +174,7 @@ async def write_ml_data(data: MLDataPoint, is_authenticated: bool = Depends(get_
 
 @backend_app.post("/api/v1/ml/emergency")
 async def trigger_ml_alert(alert: MLEmergencyAlert, is_authenticated: bool = Depends(get_api_key)):
-    # ... (same logic as your current file) ...
+    
     user_id = alert.user_id; location = alert.location
     if not db: raise HTTPException(status_code=500, detail="Firestore client not available")
     try:
