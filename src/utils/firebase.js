@@ -2,19 +2,24 @@
 import { initializeApp } from 'firebase/app';
 import { getMessaging, getToken, isSupported, onMessage } from 'firebase/messaging';
 
-// firebase config object
+// --- CONFIGURATION (USE ENVIRONMENT VARIABLES SAVED IN VERCEL) ---
 const firebaseConfig = {
-    apiKey: "AIzaSyC-0165jbjb2xEQ_6FDZ11eEwro0AeZ_SQ",
-    authDomain: "emergency-notif-guardiansense.firebaseapp.com",
-    projectId: "emergency-notif-guardiansense",
-    storageBucket: "emergency-notif-guardiansense.firebasestorage.app",
-    messagingSenderId: "678751428439",
-    appId: "1:678751428439:web:496f9a7ee34b49a904a812",
-    measurementId: "G-QS51SZQZ8G"
+  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
+  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
+  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
+  storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
+  appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
+  measurementId: process.env.NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID
 };
 
-const VAPID_KEY = "BBfnPxsCqJ0QdBtAfIFC8eToFdsQzgh7MFeTFJmzeg-qT1XbiA-M1YtSEk7B7FToMuaUeKEPQ8_RRc1N2Ncw8aE";
+const VAPID_KEY = process.env.NEXT_PUBLIC_FIREBASE_VAPID_KEY;
 
+// --- Initialization ---
+// Check if keys are loaded (helpful for debugging Vercel deployments)
+if (!firebaseConfig.apiKey) {
+  console.warn("Firebase Config Keys are missing! Check Vercel Environment Variables.");
+}
 // --- Initialization ---
 const app = initializeApp(firebaseConfig);
 
