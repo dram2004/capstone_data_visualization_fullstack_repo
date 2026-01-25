@@ -90,20 +90,39 @@ export default function PointCloudPage() {
       return;
     }
 
-    // Connect to our fake server
-    const EMULATOR_URL = 'ws://localhost:8765';
-    const websocket = new WebSocket(EMULATOR_URL);
+    // --- NEW DYNAMIC CONNECTION LOGIC ---
+    // 1. Get the HTTP API URL (e.g., https://my-app.run.app or http://localhost:8000)
+    const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
     
-    websocket.onopen = () => setConnectionStatus('Connected to Emulator');
+    // 2. Convert http/https to ws/wss automatically
+    // This handles both Localhost (http -> ws) and Cloud Run (https -> wss)
+    const wsUrl = apiUrl.replace(/^http/, 'ws');
+    
+    // 3. Connect to the specific 'viewer' endpoint
+    // We will implement '/ws/viewer' on the backend next!
+    const FINAL_URL = `${wsUrl}/ws/viewer`;
+
+    console.log(`Attempting WebSocket connection to: ${FINAL_URL}`);
+    const websocket = new WebSocket(FINAL_URL);
+    
+    websocket.onopen = () => setConnectionStatus('Connected to Cloud Relay');
+    
     websocket.onmessage = (event) => {
-      const parsedPoints = JSON.parse(event.data);
-      setPoints(parsedPoints);
-      setConnectionStatus('Receiving Fake Data');
+      try {
+        // We expect binary or JSON data. For now, assuming JSON array of points.
+        const parsedPoints = JSON.parse(event.data);
+        setPoints(parsedPoints);
+        setConnectionStatus('Receiving Live Data');
+      } catch (e) {
+        console.error("Error parsing point cloud:", e);
+      }
     };
+
     websocket.onerror = (err) => {
       console.error('WebSocket Error:', err);
-      setConnectionStatus('Error. Is the fake server running?');
+      setConnectionStatus('Connection Failed (Is Backend running?)');
     };
+
     websocket.onclose = () => setConnectionStatus('Disconnected');
 
     // Cleanup
@@ -141,7 +160,7 @@ export default function PointCloudPage() {
       {/* --- Main Content Area --- */}
       <Container maxWidth="xl" component="main" sx={{ mt: 4, mb: 4, flexGrow: 1, display: 'flex', flexDirection: 'column' }}>
         <Typography variant="h4" component="h1" gutterBottom align="center">
-          Live Point Cloud View (Emulated)
+          Live Point Cloud View
         </Typography>
 
         {/* --- 3D Canvas area --- */}
@@ -165,7 +184,7 @@ export default function PointCloudPage() {
        <Box component="footer" sx={{ p: 2, mt: 'auto', backgroundColor: 'rgba(30, 30, 30, 0.7)' }}>
         <Container maxWidth="lg">
           <Typography variant="body2" color="text.secondary" align="center">
-            GuardianSense System Status: Checking...
+            GuardianSense System Status: Cloud Connected
           </Typography>
         </Container>
       </Box>
