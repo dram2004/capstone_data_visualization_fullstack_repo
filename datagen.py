@@ -10,7 +10,7 @@ from dotenv import load_dotenv
 # --- CONFIGURATION ---
 load_dotenv() # Load .env file
 
-FASTAPI_URL = "http://127.0.0.1:8000"
+FASTAPI_URL = "https://capstone-data-visualization-fullstack-repo-804735043069.europe-west1.run.app"
 ML_API_KEY = os.getenv("ML_SUBSYSTEM_API_KEY")
 
 # !!! UPDATE THIS TO YOUR REAL UID !!!

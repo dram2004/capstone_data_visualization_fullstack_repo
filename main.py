@@ -2,7 +2,8 @@
 import os
 import datetime
 import time
-from fastapi import FastAPI, HTTPException, Depends, Security, status
+import json 
+from fastapi import FastAPI, HTTPException, Depends, Security, status, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 from dotenv import load_dotenv
 from fastapi.middleware.cors import CORSMiddleware
@@ -97,6 +98,50 @@ class SummaryStats(BaseModel): fall_events_last_hour: int
 class PosturePercentage(BaseModel): posture: str; percentage: float
 class ActivityStat(BaseModel): description: str; value: str
 
+# --- Class For Connection Manager ---
+class ConnectionManager:
+    def __init__(self):
+        # when initializing class:
+        # 1) need to set active viewers to the frontend 
+        self.active_viewers: List[WebSocket] = []
+        # 2) need to set the source to raspberryPi
+        self.active_source: WebSocket | None = None
+    
+    # method for connecting the viewer --> frontend
+    async def connect_viewer(self, websocket: WebSocket):
+        await websocket.accept() # waits till connection is accepted by the viewer
+        self.active_viewers.append(websocket) # adding websocket to the active_viewers list
+        print(f"Viewer has connected via websocket. Total connections: {len(self.active_viewers)}")
+
+    # method for disconnecting the viewer
+    def disconnect_viewer(self, websocket: WebSocket):
+        if websocket in self.active_viewers: # if websocket exists in active_viewers, remove it
+            self.active_viewers.remove(websocket)
+            print(f"Viewer disconnected. Remaining: {len(self.active_viewers)}")
+
+    # method for connecting source (Razz)
+    async def connect_source(self, websocket: WebSocket):
+        await websocket.accept() # wait until websocket connection accepted by the Pi
+        self.active_source = websocket # set the connected websocket to the active source
+        print("--- RaspberryPi Successfully Connected ---")
+    
+    # method for disconnecting the source (Razz leaving)
+    def disconnect_source(self):
+        self.active_source = None # set active source variable to None
+        print("--- RaspberryPi Disconnected ---")
+
+    # method for broadcasting websocket received message to the viewer
+    async def broadcast_to_viewers(self, message: str):
+        # relay JSON string received from the Pi to all connected frontends
+        for connection in self.active_viewers: # loop going through all connections present in active viewers list
+            try:
+                await connection.send_text(message) # wait till connection finishes sending Json message
+            except Exception as e:
+                print(f"Error broadcasting to frontend: {e}")
+
+# initialize connection manager object with the name 'manager'
+manager = ConnectionManager() 
+
 # --- Helper Functions (No change) ---
 async def log_2_DB(measurement: str, tags: dict, fields: dict, timestamp: Optional[str] = None):
     # ... (same as your current file) ...
@@ -146,6 +191,36 @@ async def send_FCM_alert(token: str, user_id: str, location: str):
 
 @backend_app.get("/")
 def read_root(): return {"status": "GuardianSense API is running"}
+
+# --- WebSocket Endpoints For Streaming Point Cloud from Pi to Frontend ---
+@backend_app.websocket("/ws/viewer") # viewer endpoint (FastAPI - Next.js)
+async def websocket_viewer(websocket: WebSocket):
+    # React frontend connects via this endpoint in order to see live pointcloud stream
+    await manager.connect_viewer(websocket) # call connect viewer method within manager to connect arg websocket
+    try:
+        while True: # infinite loop
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        # once websocket is disconnected, call disconnect_viewer method in manager
+        manager.disconnect_viewer(websocket)
+
+@backend_app.websocket("/ws/source") # source endpoint (RaspPi - FastAPI)
+async def websocket_source(websocket: WebSocket):
+    # raspberryPi connects to this endpoint to send point clouds
+    await manager.connect_source(websocket) # call connect source to register Pi as active_source
+    try:
+        while True: # infinite loop
+            # receive point cloud JSON string from Pi
+            data = await websocket.receive_text()
+            # with received text, relay to the viewers
+            await manager.broadcast_to_viewers(data) # pass JSON from Pi as arg
+    except WebSocketDisconnect:
+        # in case websocket disconnected, call disconnect source
+        manager.disconnect_source()
+    except Exception as e:
+        print(f"Source Error: {e}")
+        manager.disconnect_source()
+
 
 # --- USER-FACING (JWT Secured) ---
 @backend_app.post("/api/v1/register-device")
