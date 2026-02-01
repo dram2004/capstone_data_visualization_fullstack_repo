@@ -204,20 +204,9 @@ async def websocket_viewer(websocket: WebSocket):
 
 @backend_app.websocket("/ws/source")
 async def websocket_source(websocket: WebSocket):
-    # CHECK AUTH BEFORE ACCEPTING
-    auth_header = websocket.headers.get("authorization") or websocket.headers.get("Authorization")
-    if not auth_header:
-        await websocket.close(code=1008, reason="No authorization header")
-        return
-    
-    # Verify token
-    try:
-        token = auth_header.split()[1]  # Extract from "Bearer TOKEN"
-        decoded_token = auth.verify_id_token(token)  # Now 'auth' is still the Firebase module
-    except Exception as e:
-        await websocket.close(code=1008, reason=f"Invalid token: {str(e)}")
-        return
-    
+    # --- DELETE THE TOKEN VERIFICATION LOGIC ---
+    # Cloud Run (The Infrastructure) handles the auth before the request 
+    # ever reaches this line. If we are here, the connection is authenticated.
     await websocket.accept()
     await manager.connect_source(websocket)
     try:
