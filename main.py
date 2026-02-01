@@ -205,22 +205,20 @@ async def websocket_viewer(websocket: WebSocket):
 @backend_app.websocket("/ws/source")
 async def websocket_source(websocket: WebSocket):
     # CHECK AUTH BEFORE ACCEPTING
-    auth = websocket.headers.get("authorization") or websocket.headers.get("Authorization")
-    if not auth:
+    auth_header = websocket.headers.get("authorization") or websocket.headers.get("Authorization")
+    if not auth_header:
         await websocket.close(code=1008, reason="No authorization header")
         return
     
     # Verify token
     try:
-        token = auth.split()[1]  # Extract from "Bearer TOKEN"
-        decoded_token = auth.verify_id_token(token)
+        token = auth_header.split()[1]  # Extract from "Bearer TOKEN"
+        decoded_token = auth.verify_id_token(token)  # Now 'auth' is still the Firebase module
     except Exception as e:
         await websocket.close(code=1008, reason=f"Invalid token: {str(e)}")
         return
-    # Accept connection AFTER auth succeeds
-    await websocket.accept()  # ADD THIS LINE
-
-    # NOW accept the connection
+    
+    await websocket.accept()
     await manager.connect_source(websocket)
     try:
         while True:
