@@ -121,7 +121,7 @@ class ConnectionManager:
 
     # method for connecting source (Razz)
     async def connect_source(self, websocket: WebSocket):
-        await websocket.accept() # wait until websocket connection accepted by the Pi
+        # await websocket.accept() # wait until websocket connection accepted by the Pi
         self.active_source = websocket # set the connected websocket to the active source
         print("--- RaspberryPi Successfully Connected ---")
     
@@ -193,34 +193,44 @@ async def send_FCM_alert(token: str, user_id: str, location: str):
 def read_root(): return {"status": "GuardianSense API is running"}
 
 # --- WebSocket Endpoints For Streaming Point Cloud from Pi to Frontend ---
-@backend_app.websocket("/ws/viewer") # viewer endpoint (FastAPI - Next.js)
+@backend_app.websocket("/ws/viewer")
 async def websocket_viewer(websocket: WebSocket):
-    # React frontend connects via this endpoint in order to see live pointcloud stream
-    await manager.connect_viewer(websocket) # call connect viewer method within manager to connect arg websocket
+    await manager.connect_viewer(websocket)
     try:
-        while True: # infinite loop
+        while True:
             await websocket.receive_text()
     except WebSocketDisconnect:
-        # once websocket is disconnected, call disconnect_viewer method in manager
         manager.disconnect_viewer(websocket)
 
-@backend_app.websocket("/ws/source") # source endpoint (RaspPi - FastAPI)
+@backend_app.websocket("/ws/source")
 async def websocket_source(websocket: WebSocket):
-    # raspberryPi connects to this endpoint to send point clouds
-    await manager.connect_source(websocket) # call connect source to register Pi as active_source
+    # CHECK AUTH BEFORE ACCEPTING
+    auth = websocket.headers.get("authorization") or websocket.headers.get("Authorization")
+    if not auth:
+        await websocket.close(code=1008, reason="No authorization header")
+        return
+    
+    # Verify token
     try:
-        while True: # infinite loop
-            # receive point cloud JSON string from Pi
+        token = auth.split()[1]  # Extract from "Bearer TOKEN"
+        decoded_token = auth.verify_id_token(token)
+    except Exception as e:
+        await websocket.close(code=1008, reason=f"Invalid token: {str(e)}")
+        return
+    # Accept connection AFTER auth succeeds
+    await websocket.accept()  # ADD THIS LINE
+
+    # NOW accept the connection
+    await manager.connect_source(websocket)
+    try:
+        while True:
             data = await websocket.receive_text()
-            # with received text, relay to the viewers
-            await manager.broadcast_to_viewers(data) # pass JSON from Pi as arg
+            await manager.broadcast_to_viewers(data)
     except WebSocketDisconnect:
-        # in case websocket disconnected, call disconnect source
         manager.disconnect_source()
     except Exception as e:
         print(f"Source Error: {e}")
         manager.disconnect_source()
-
 
 # --- USER-FACING (JWT Secured) ---
 @backend_app.post("/api/v1/register-device")
