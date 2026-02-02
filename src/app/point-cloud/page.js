@@ -32,7 +32,8 @@ function PointCloudScene({ points }) {
     const flatPoints = points.flat(); 
     const vertices = new Float32Array(flatPoints);
     geom.setAttribute('position', new THREE.BufferAttribute(vertices, 3));
-    geom.rotateZ(-Math.PI / 2)
+    geom.rotateZ(-Math.PI / 2) // rotate about Z axis 90 degrees
+    geom.rotateY(-Math.PI / 4); // rotate about Y axis 45 degrees
     geom.center(); 
     return geom;
   }, [points]);
