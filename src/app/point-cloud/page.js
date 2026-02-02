@@ -32,8 +32,17 @@ function PointCloudScene({ points }) {
     const flatPoints = points.flat(); 
     const vertices = new Float32Array(flatPoints);
     geom.setAttribute('position', new THREE.BufferAttribute(vertices, 3));
-    geom.rotateZ(-Math.PI / 2) // rotate about Z axis 90 degrees
-    geom.rotateY(-Math.PI / 4); // rotate about Y axis 45 degrees
+    
+    // STEP 1: The "Stand Up" Move
+    // This rotates -90 deg on X. It is the ONLY way to make the ROS Z-axis (Up) 
+    // become the Three.js Y-axis (Up). The floor will be flat after this.
+    geom.rotateX(-Math.PI / 2);
+
+    // STEP 2: The "Spin" Move
+    // Now that it's standing up, we rotate around Y (Vertical) to align the walls.
+    // Try -90 degrees (Math.PI / 2) first.
+    geom.rotateY(-Math.PI / 2);
+    
     geom.center(); 
     return geom;
   }, [points]);
