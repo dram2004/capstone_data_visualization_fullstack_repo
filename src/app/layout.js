@@ -4,6 +4,8 @@ import ThemeRegistry from '@/components/ThemeRegistry';
 import { AuthProvider } from '@/context/AuthContext';
 import { NotificationProvider } from '@/context/NotificationContext';
 import EmergencyModal from '@/components/EmergencyModal';
+// 1. Import the new Phone Number Modal
+import PhoneNumberModal from '@/components/PhoneNumberModal';
 
 const montserrat = Montserrat({
   subsets: ['latin'],
@@ -47,8 +49,9 @@ export default function RootLayout({ children }) {
           <NotificationProvider>
             <ThemeRegistry>
               {children}
-              {/* 3. Add the Modal component here */}
+              {/* 3. Add the Modal components here */}
               <EmergencyModal />
+              <PhoneNumberModal /> 
             </ThemeRegistry>
           </NotificationProvider>
         </AuthProvider>
