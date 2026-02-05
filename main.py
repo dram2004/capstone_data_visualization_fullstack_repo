@@ -23,6 +23,14 @@ import random
 # import firebase credentials helper
 from firebase_setup import get_firebase_credentials
 
+# import trigger_vapi_call from call_agent.py
+try:
+    from call_agent import trigger_vapi_call
+except ImportError: # in case the import didnt work
+    print("Warning: call_agent.py not found. AI calls will fail.")
+    def trigger_vapi_call(phone): return None
+
+
 # --- Load Config ---
 load_dotenv()
 backend_app = FastAPI(title="GuardianSense Backend API", version="1.0.0")
@@ -90,6 +98,7 @@ async def get_api_key(api_key: str = Security(api_key_header)):
 
 # --- Pydantic Models ---
 class DeviceRegistration(BaseModel): device_token: str
+class UserProfileUpdate(BaseModel): phone_number: str 
 class MLDataPoint(BaseModel): user_id: str; sensor_id: str; measurement: str; value: Any; timestamp: Optional[str] = None
 class MLEmergencyAlert(BaseModel): user_id: str; location: str; timestamp: Optional[str] = None
 class TimeDataPoint(BaseModel): time: datetime.datetime; value: Any
@@ -204,7 +213,6 @@ async def websocket_viewer(websocket: WebSocket):
 
 @backend_app.websocket("/ws/source")
 async def websocket_source(websocket: WebSocket):
-    # --- DELETE THE TOKEN VERIFICATION LOGIC ---
     # Cloud Run (The Infrastructure) handles the auth before the request 
     # ever reaches this line. If we are here, the connection is authenticated.
     await websocket.accept()
@@ -233,6 +241,32 @@ async def register_device(registration: DeviceRegistration, user_data: Dict[str,
     except Exception as e:
         raise HTTPException(status_code=500, detail="Could not register device token.")
 
+# endpoint for addiing phone number to users information
+@backend_app.post("/api/v1/update-profile") 
+async def update_profile(profile: UserProfileUpdate, user_data: Dict[str, Any] = Depends(get_current_user)):
+    """
+    Updates the user's Firestore profile with a phone number.
+    Expected format: E.164 (e.g., +15551234567)
+    """
+    user_id = user_data.get("uid")
+    if not db: 
+        raise HTTPException(status_code=500, detail="Firestore client not available")
+    
+    try:
+        user_doc_ref = db.collection("users").document(user_id)
+        # set with merge=True ensures we don't overwrite existing fields (like fcm_token)
+        # and creates the document if it doesn't exist yet (new users).
+        user_doc_ref.set({
+            "phone_number": profile.phone_number,
+            "updated_at": datetime.datetime.utcnow()
+        }, merge=True)
+        
+        return {"status": "success", "message": f"Profile updated for user {user_id}"}
+    except Exception as e:
+        print(f"Error updating profile: {e}")
+        raise HTTPException(status_code=500, detail="Could not update user profile.")
+
+
 # --- ML-FACING (API Key Secured) ---
 @backend_app.post("/api/v1/ml/data")
 async def write_ml_data(data: MLDataPoint, is_authenticated: bool = Depends(get_api_key)):
@@ -249,26 +283,51 @@ async def trigger_ml_alert(alert: MLEmergencyAlert, is_authenticated: bool = Dep
     
     user_id = alert.user_id; location = alert.location
     if not db: raise HTTPException(status_code=500, detail="Firestore client not available")
+
+    token = None
+    phone_number = None 
     try:
         user_doc = db.collection("users").document(user_id).get()
         if not user_doc.exists: raise HTTPException(status_code=404, detail="User profile not found")
-        token = user_doc.to_dict().get("fcm_token")
+        
+        user_data = user_doc.to_dict()
+        # get phone number and fcm token from firestore
+        token = user_data.get("fcm_token")
+        phone_number = user_data.get("phone_number")
+
     except Exception as e:
         raise HTTPException(status_code=500, detail="Could not retrieve user profile.")
     
+    # send FCM notification
     notified = False
     if token:
         fcm_response = await send_FCM_alert(token=token, user_id=user_id, location=location)
         notified = fcm_response is not None
     
+    # trigger AI agent phonecall
+    call_initiated = False
+    if phone_number:
+        try:
+            print(f"Attempiting to use Vapi AI voice agent to call {phone_number}...")
+            call_result = trigger_vapi_call(phone_number) # call function from call_agent.py
+            if call_result:
+                call_initiated = True
+        except Exception as e:
+            print(f"Error triggering Vapi call: {e}")
+    else:
+        print(f"No phone number found for user {user_id} in Firestore")
+
     await log_2_DB(
         measurement="fall_event",
         tags={"user_id": user_id, "source": "ml"},
-        fields={"location": location, "notified": notified},
+        fields={"location": location, "notified": notified, "call_initiated": call_initiated},
         timestamp=alert.timestamp
     )
-    if notified: return {"status": "success", "message": "Emergency notification sent and event logged."}
-    else: return {"status": "warning", "message": f"Fall event logged, but no device token was registered."}
+
+    message = f"Emergency processed. FCM: {'Sent' if notified else 'Skipped'}, Call: {'Initiated' if call_initiated else 'Skipped'}"
+    status_type = "success" if (notified or call_initiated) else "warning"
+
+    return {"status": status_type, "message": message}
 
 # --- REAL QUERY ENDPOINTS (JWT Secured) ---
 # This is the new section that replaces all mock data.
