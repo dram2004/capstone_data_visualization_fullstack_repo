@@ -4,8 +4,37 @@ import React, { useState, useEffect } from 'react';
 import { getAuth, onAuthStateChanged } from 'firebase/auth';
 import { getFirestore, doc, getDoc } from 'firebase/firestore';
 
+// MUI Components (Matching EmergencyModal style)
+import Modal from '@mui/material/Modal';
+import Box from '@mui/material/Box';
+import Typography from '@mui/material/Typography';
+import Button from '@mui/material/Button';
+import TextField from '@mui/material/TextField';
+import ContactPhoneIcon from '@mui/icons-material/ContactPhone';
+import InputAdornment from '@mui/material/InputAdornment';
+
 // Your Cloud Run Backend URL
 const API_BASE_URL = "https://capstone-data-visualization-fullstack-repo-804735043069.europe-west1.run.app";
+
+// Visual Style - Adapted from EmergencyModal for consistency
+const style = {
+  position: 'absolute',
+  top: '50%',
+  left: '50%',
+  transform: 'translate(-50%, -50%)',
+  width: 400,
+  bgcolor: 'background.paper',
+  border: '2px solid', 
+  borderColor: 'primary.main', // Blue/Primary instead of Red (Red is for emergencies)
+  boxShadow: 24,
+  p: 4,
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'center',
+  textAlign: 'center',
+  outline: 'none',
+  borderRadius: 2,
+};
 
 const PhoneNumberModal = () => {
   const [isOpen, setIsOpen] = useState(false);
@@ -17,38 +46,45 @@ const PhoneNumberModal = () => {
   const db = getFirestore();
 
   useEffect(() => {
-    // We use onAuthStateChanged to listen for the EXACT moment the user is ready.
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      // 1. LOGOUT FIX: Immediately close modal if no user is found
       if (!user) {
-        // User is not logged in, do nothing
+        setIsOpen(false);
+        setPhoneNumber('');
         return;
       }
 
-      console.log("Auth State Verified. Checking Firestore for phone number...");
-
+      // 2. LOGIN CHECK: Check Firestore for phone number
       try {
         const userDocRef = doc(db, 'users', user.uid);
         const userSnap = await getDoc(userDocRef);
 
-        if (userSnap.exists()) {
-          const userData = userSnap.data();
-          // Debugging log to see what is currently in the DB
-          console.log("Current User Data:", userData);
+        let needsPhone = false;
 
-          // Check if phone_number is missing or empty
+        if (!userSnap.exists()) {
+          // Case A: New user (no doc yet) -> Needs setup
+          needsPhone = true;
+        } else {
+          const userData = userSnap.data();
+          // Case B: Existing user but missing phone number -> Needs setup
           if (!userData.phone_number) {
-            console.log("Phone number missing. Opening Modal.");
-            setIsOpen(true);
-          } else {
-            console.log("Phone number exists:", userData.phone_number);
+            needsPhone = true;
           }
         }
+
+        if (needsPhone) {
+          console.log("Profile incomplete. Requesting phone number.");
+          setIsOpen(true);
+        } else {
+          // Ensure it's closed if they already have data
+          setIsOpen(false);
+        }
+
       } catch (err) {
         console.error("Error checking user profile:", err);
       }
     });
 
-    // Cleanup subscription on unmount
     return () => unsubscribe();
   }, [auth, db]);
 
@@ -57,9 +93,9 @@ const PhoneNumberModal = () => {
     setLoading(true);
     setError('');
 
-    // Basic Validation
+    // Validation
     if (!phoneNumber.startsWith('+') || phoneNumber.length < 10) {
-      setError('Please enter a valid number starting with + (e.g., +18326830294)');
+      setError('Format required: +18321234567');
       setLoading(false);
       return;
     }
@@ -83,56 +119,66 @@ const PhoneNumberModal = () => {
         throw new Error('Failed to update profile');
       }
 
-      alert("Phone number saved! You will now receive emergency AI calls.");
+      // Success!
       setIsOpen(false);
       
     } catch (err) {
       console.error(err);
-      setError('Failed to save phone number. Please try again.');
+      setError('Save failed. Please try again.');
     } finally {
       setLoading(false);
     }
   };
 
-  if (!isOpen) return null;
-
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center z-[9999] p-4">
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl max-w-md w-full p-6 border border-gray-200 dark:border-gray-700">
-        <h2 className="text-xl font-bold mb-2 text-gray-900 dark:text-white">
-          Emergency Contact Required 🚨
-        </h2>
-        <p className="text-gray-600 dark:text-gray-300 mb-6 text-sm">
-          To enable the AI Voice Agent for fall alerts, we need your phone number. 
-          Please enter it in international format.
-        </p>
+    <Modal
+      open={isOpen}
+      onClose={() => {}} // Force user to enter data (disable clicking outside)
+      aria-labelledby="phone-modal-title"
+      aria-describedby="phone-modal-description"
+    >
+      <Box sx={style}>
+        <ContactPhoneIcon sx={{ fontSize: 50, color: 'primary.main', mb: 2 }} />
+        
+        <Typography id="phone-modal-title" variant="h5" component="h2" gutterBottom>
+          Setup Voice Alerts
+        </Typography>
+        
+        <Typography id="phone-modal-description" variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+          To enable the AI Voice Agent for fall detection, we need your phone number in international format.
+        </Typography>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-200 mb-1">
-              Phone Number (+1...)
-            </label>
-            <input
-              type="tel"
-              value={phoneNumber}
-              onChange={(e) => setPhoneNumber(e.target.value)}
-              placeholder="+18326830294"
-              className="w-full p-3 border rounded focus:ring-2 focus:ring-blue-500 bg-gray-50 dark:bg-gray-700 dark:text-white dark:border-gray-600"
-              required
-            />
-            {error && <p className="text-red-500 text-xs mt-1">{error}</p>}
-          </div>
-
-          <button
-            type="submit"
+        <Box component="form" onSubmit={handleSubmit} sx={{ width: '100%' }}>
+          <TextField 
+            fullWidth
+            label="Phone Number"
+            placeholder="+18326830294"
+            variant="outlined"
+            value={phoneNumber}
+            onChange={(e) => setPhoneNumber(e.target.value)}
+            error={!!error}
+            helperText={error}
             disabled={loading}
-            className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded transition disabled:opacity-50"
+            sx={{ mb: 3 }}
+            InputProps={{
+              startAdornment: <InputAdornment position="start">📞</InputAdornment>,
+            }}
+          />
+
+          <Button 
+            type="submit"
+            variant="contained" 
+            color="primary" 
+            fullWidth
+            disabled={loading}
+            size="large"
+            sx={{ py: 1.5 }}
           >
-            {loading ? 'Saving...' : 'Save Phone Number'}
-          </button>
-        </form>
-      </div>
-    </div>
+            {loading ? 'Saving...' : 'Save & Enable'}
+          </Button>
+        </Box>
+      </Box>
+    </Modal>
   );
 };
 
