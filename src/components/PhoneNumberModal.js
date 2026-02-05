@@ -1,7 +1,7 @@
-"use client"; // Required for Next.js App Router
+"use client";
 
 import React, { useState, useEffect } from 'react';
-import { getAuth } from 'firebase/auth';
+import { getAuth, onAuthStateChanged } from 'firebase/auth';
 import { getFirestore, doc, getDoc } from 'firebase/firestore';
 
 // Your Cloud Run Backend URL
@@ -13,47 +13,51 @@ const PhoneNumberModal = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   
-  // Get Auth/DB instances (Assumes Firebase App is already initialized in your project)
-  // Note: Ensure firebase_setup.js or similar has run before this component mounts
   const auth = getAuth();
   const db = getFirestore();
 
   useEffect(() => {
-    // 1. Check if user is logged in
-    const checkUserProfile = async () => {
-      // Small delay to ensure auth state is ready
-      await new Promise(r => setTimeout(r, 1000));
-      
-      const user = auth.currentUser;
-      if (!user) return; // Not logged in, don't show modal
+    // We use onAuthStateChanged to listen for the EXACT moment the user is ready.
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (!user) {
+        // User is not logged in, do nothing
+        return;
+      }
+
+      console.log("Auth State Verified. Checking Firestore for phone number...");
 
       try {
-        // 2. Check Firestore to see if phone_number exists
         const userDocRef = doc(db, 'users', user.uid);
         const userSnap = await getDoc(userDocRef);
 
         if (userSnap.exists()) {
           const userData = userSnap.data();
-          // If NO phone number, open the modal
+          // Debugging log to see what is currently in the DB
+          console.log("Current User Data:", userData);
+
+          // Check if phone_number is missing or empty
           if (!userData.phone_number) {
-            console.log("User missing phone number. Opening modal.");
+            console.log("Phone number missing. Opening Modal.");
             setIsOpen(true);
+          } else {
+            console.log("Phone number exists:", userData.phone_number);
           }
         }
       } catch (err) {
         console.error("Error checking user profile:", err);
       }
-    };
+    });
 
-    checkUserProfile();
-  }, []);
+    // Cleanup subscription on unmount
+    return () => unsubscribe();
+  }, [auth, db]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setLoading(true);
     setError('');
 
-    // Basic E.164 validation
+    // Basic Validation
     if (!phoneNumber.startsWith('+') || phoneNumber.length < 10) {
       setError('Please enter a valid number starting with + (e.g., +18326830294)');
       setLoading(false);
@@ -64,10 +68,8 @@ const PhoneNumberModal = () => {
       const user = auth.currentUser;
       if (!user) throw new Error("User not authenticated");
 
-      // Get the ID token
       const token = await user.getIdToken();
 
-      // 3. Call Backend
       const response = await fetch(`${API_BASE_URL}/api/v1/update-profile`, {
         method: 'POST',
         headers: {
@@ -81,7 +83,6 @@ const PhoneNumberModal = () => {
         throw new Error('Failed to update profile');
       }
 
-      // Success
       alert("Phone number saved! You will now receive emergency AI calls.");
       setIsOpen(false);
       
