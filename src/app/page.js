@@ -33,23 +33,22 @@ ChartJS.register(
 const postureMap = { 0: "Laying", 1: "Sitting", 2: "Standing" };
 const postureColors = { 0: 'rgba(75, 192, 192, 0.6)', 1: 'rgba(54, 162, 235, 0.6)', 2: 'rgba(255, 206, 86, 0.6)'};
 
-// --- Main Page Component ---
 export default function DashboardPage() {
   const { currentUser, logout } = useAuth();
   const router = useRouter();
 
   // --- State ---
   const [errorMsg, setErrorMsg] = useState('');
-  const [timeRange, setTimeRange] = useState(24);
   
-  // Data state
+  // Default to 1 hour for immediate data visibility
+  const [timeRange, setTimeRange] = useState(1); 
+  
   const [latestPosture, setLatestPosture] = useState(null);
   const [postureTransitions, setPostureTransitions] = useState(null);
   const [posturePercentage, setPosturePercentage] = useState(null);
   const [fallLog, setFallLog] = useState([]);
   const [activityStats, setActivityStats] = useState([]);
 
-  // Loading state
   const [loading, setLoading] = useState(true);
 
   // --- Auth Protection ---
@@ -59,7 +58,7 @@ export default function DashboardPage() {
     }
   }, [currentUser, router]);
 
-  // --- Data Fetching Effect ---
+  // --- Data Fetching ---
   useEffect(() => {
     if (currentUser) {
       const initializeNotifications = async () => {
@@ -67,7 +66,7 @@ export default function DashboardPage() {
           const token = await getFirebaseToken();
           if (token) {
             await axiosInstance.post(`/api/v1/register-device`, { device_token: token });
-            console.log('FCM Token registered with backend.');
+            console.log('FCM Token registered.');
           }
         } catch (err) { console.error('FCM registration failed:', err); }
       };
@@ -76,6 +75,7 @@ export default function DashboardPage() {
         setLoading(true);
         setErrorMsg('');
         try {
+          // Pass timeRange as float (backend now accepts float)
           const [transRes, latestRes, percentRes, fallRes, statsRes] = await Promise.all([
             axiosInstance.get(`/api/v1/query/posture-transitions?hours=${timeRange}`),
             axiosInstance.get(`/api/v1/query/latest-posture`),
@@ -94,6 +94,7 @@ export default function DashboardPage() {
               backgroundColor: transRes.data.map(p => postureColors[p.value]),
               borderColor: transRes.data.map(p => postureColors[p.value]),
               stepped: true,
+              pointRadius: timeRange < 0.5 ? 3 : 0, // Show points only on zoomed-in views
             }]
           });
 
@@ -110,8 +111,8 @@ export default function DashboardPage() {
           setActivityStats(statsRes.data);
 
         } catch (err) {
-          console.error("Error fetching dashboard data:", err);
-          setErrorMsg('Failed to load dashboard data. Please refresh.');
+          console.error("Fetch Error:", err);
+          setErrorMsg('Failed to load data. Backend might be down or busy.');
         }
         setLoading(false);
       };
@@ -125,7 +126,18 @@ export default function DashboardPage() {
   const transitionChartOptions = {
     responsive: true, maintainAspectRatio: false,
     scales: {
-      x: { type: 'time', time: { unit: 'hour', displayFormats: { hour: 'HH:mm' } } },
+      x: { 
+        type: 'time', 
+        time: { 
+          // Show seconds if range is very small (< 15 mins), else minutes
+          unit: timeRange < 0.25 ? 'second' : (timeRange < 2 ? 'minute' : 'hour'),
+          displayFormats: { 
+             second: 'HH:mm:ss',
+             minute: 'HH:mm', 
+             hour: 'HH:mm' 
+          } 
+        } 
+      },
       y: { ticks: { stepSize: 1, callback: (value) => postureMap[value] }, min: -0.5, max: 2.5 }
     },
     plugins: { legend: { display: false } }
@@ -160,7 +172,7 @@ export default function DashboardPage() {
           </Tabs>
       </AppBar>
 
-      {/* --- Main Content Area --- */}
+      {/* --- Main Content --- */}
       <Box component="main" sx={{ flexGrow: 1, p: { xs: 2, md: 4 }, width: '100%' }}>
          {errorMsg && ( <Alert severity="error" sx={{ mb: 2 }}> {errorMsg} </Alert> )}
 
@@ -168,22 +180,25 @@ export default function DashboardPage() {
         <Box sx={{ mb: 2, display: 'flex', justifyContent: 'flex-end' }}>
           <FormControl sx={{ minWidth: 200 }} size="small">
             <InputLabel>Time Range</InputLabel>
-            <Select value={timeRange} label="Time Range" onChange={(e) => setTimeRange(e.target.value)}>
+            <Select 
+              value={timeRange} 
+              label="Time Range" 
+              onChange={(e) => setTimeRange(parseFloat(e.target.value))}
+            >
+              <MenuItem value={0.0833}>Last 5 Minutes</MenuItem>
+              <MenuItem value={0.1666}>Last 10 Minutes</MenuItem>
+              <MenuItem value={0.5}>Last 30 Minutes</MenuItem>
               <MenuItem value={1}>Last 1 Hour</MenuItem>
-              <MenuItem value={3}>Last 3 Hours</MenuItem>
               <MenuItem value={6}>Last 6 Hours</MenuItem>
               <MenuItem value={12}>Last 12 Hours</MenuItem>
               <MenuItem value={24}>Last 24 Hours</MenuItem>
-              <MenuItem value={168}>Last 7 Days</MenuItem>
             </Select>
           </FormControl>
         </Box>
 
-        {/* --- Main Grid --- */}
-        {/* Used 'justifyContent="center"' to center content on huge screens if it doesn't fill */}
         <Grid container spacing={3} justifyContent="center"> 
           
-          {/* --- Left Column (Stats) --- */}
+          {/* Stats Column */}
           <Grid item xs={12} md={3} container spacing={3} direction="column">
             <Grid item>
               <Card sx={{ height: '100%' }}>
@@ -194,7 +209,7 @@ export default function DashboardPage() {
               </Card>
             </Grid>
             <Grid item>
-              <Paper sx={{ p: 2, height: '35vh', minHeight: 300 }}> {/* Increased height */}
+              <Paper sx={{ p: 2, height: '35vh', minHeight: 300 }}>
                 <Typography variant="h6" gutterBottom>Posture Breakdown</Typography>
                 <Box sx={{ height: '90%' }}>
                   {posturePercentage ? <Bar options={percentageChartOptions} data={posturePercentage} /> : <CircularProgress />}
@@ -215,19 +230,21 @@ export default function DashboardPage() {
             </Grid>
           </Grid>
           
-          {/* --- Right Column (Charts/Logs) --- */}
+          {/* Charts Column */}
           <Grid item xs={12} md={9} container spacing={3} direction="column">
             <Grid item>
-              <Paper sx={{ p: 2, height: '40vh', minHeight: 400 }}> {/* Increased height significantly */}
-                <Typography variant="h6" gutterBottom>Posture Transitions (Last {timeRange}h)</Typography>
+              <Paper sx={{ p: 2, height: '40vh', minHeight: 400 }}>
+                <Typography variant="h6" gutterBottom>
+                  Posture Transitions ({timeRange < 1 ? `Last ${Math.round(timeRange*60)}m` : `Last ${timeRange}h`})
+                </Typography>
                 <Box sx={{ height: '90%' }}>
                   {postureTransitions ? <Line options={transitionChartOptions} data={postureTransitions} /> : <CircularProgress />}
                 </Box>
               </Paper>
             </Grid>
             <Grid item>
-              <Paper sx={{ p: 2, height: '35vh', minHeight: 350, display: 'flex', flexDirection: 'column' }}> {/* Increased height */}
-                <Typography variant="h6" gutterBottom>Recent Fall Alerts (Last {timeRange}h)</Typography>
+              <Paper sx={{ p: 2, height: '35vh', minHeight: 350, display: 'flex', flexDirection: 'column' }}>
+                <Typography variant="h6" gutterBottom>Recent Fall Alerts</Typography>
                 <TableContainer sx={{ flexGrow: 1, overflowY: 'auto' }}>
                   <Table stickyHeader size="small">
                     <TableHead>
@@ -240,7 +257,7 @@ export default function DashboardPage() {
                     <TableBody>
                       {fallLog.length > 0 ? fallLog.map((fall, index) => (
                         <TableRow key={index}>
-                          <TableCell>{new Date(fall.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</TableCell>
+                          <TableCell>{new Date(fall.time).toLocaleTimeString()}</TableCell>
                           <TableCell>{fall.location}</TableCell>
                           <TableCell>{fall.notified ? 'Yes' : 'No'}</TableCell>
                         </TableRow>
@@ -256,10 +273,9 @@ export default function DashboardPage() {
         </Grid>
       </Box>
       
-      {/* --- Footer --- */}
       <Box component="footer" sx={{ p: 2, mt: 'auto', backgroundColor: 'rgba(30, 30, 30, 0.7)' }}>
         <Typography variant="body2" color="text.secondary" align="center">
-            GuardianSense System Status: Checking...
+            GuardianSense System Status: Online
         </Typography>
       </Box>
     </Box>
