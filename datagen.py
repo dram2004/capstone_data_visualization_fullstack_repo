@@ -1,4 +1,3 @@
-# Backend/datagen.py
 import requests
 import datetime
 import random
@@ -10,6 +9,7 @@ from dotenv import load_dotenv
 # --- CONFIGURATION ---
 load_dotenv() # Load .env file
 
+# Target URL (Cloud Run)
 FASTAPI_URL = "https://capstone-data-visualization-fullstack-repo-804735043069.europe-west1.run.app"
 ML_API_KEY = os.getenv("ML_SUBSYSTEM_API_KEY")
 
@@ -17,10 +17,10 @@ ML_API_KEY = os.getenv("ML_SUBSYSTEM_API_KEY")
 USER_ID = "7XTbHxI2BFOxwcvSNVhDSuGMbsK2" 
 # ---------------------
 
-# Generate 7 days of data
-DAYS_TO_GENERATE = 7
+# Generate 1 day of data with 1000 points
+DAYS_TO_GENERATE = 1
 DURATION_HOURS = 24 * DAYS_TO_GENERATE
-TOTAL_POINTS = 8000 # Increased for 7 days of resolution
+TOTAL_POINTS = 1000 
 FALLS_PER_HOUR = 1
 
 # Check config
@@ -79,13 +79,13 @@ def generate_posture_story():
     print(f"Generating realistic {DAYS_TO_GENERATE}-day posture data for user {USER_ID}...")
     postures = []
     
-    # End time is NOW, Start time is 7 days ago
+    # End time is NOW, Start time is 1 day ago
     now = datetime.datetime.utcnow()
     start_time = now - datetime.timedelta(days=DAYS_TO_GENERATE)
     
     current_time = start_time
     
-    # Calculate time step based on total points over 7 days
+    # Calculate time step based on total points over 1 day
     total_seconds = DURATION_HOURS * 3600
     time_step = datetime.timedelta(seconds=total_seconds / TOTAL_POINTS)
 
@@ -95,8 +95,6 @@ def generate_posture_story():
         day_type = random.choice(["work", "work", "work", "active", "lazy"]) # Weighted random
         daily_story = get_day_pattern(day_type)
         
-        # print(f"  Day {day_num + 1}: Generating '{day_type}' pattern...")
-
         # Process the 24 hours of this day
         for duration_hrs, posture in daily_story:
             # Define when this segment ends
@@ -112,16 +110,16 @@ def generate_posture_story():
 
 # --- 3. Generate Fall Data ---
 def generate_fall_data():
-    # Make falls rarer for realism (e.g., 2-5 falls total over the week)
-    total_falls_to_gen = random.randint(2, 5)
-    print(f"Generating {total_falls_to_gen} random fall events over 7 days...")
+    # Reduced falls to 1-2 for a single day to be realistic
+    total_falls_to_gen = random.randint(1, 2)
+    print(f"Generating {total_falls_to_gen} random fall events over {DAYS_TO_GENERATE} day...")
     
     falls = []
     now = datetime.datetime.utcnow()
     start_time = now - datetime.timedelta(hours=DURATION_HOURS)
     
     for _ in range(total_falls_to_gen):
-        # Pick a random second within the entire 7-day period
+        # Pick a random second within the period
         random_seconds = random.randint(0, int(DURATION_HOURS * 3600))
         fall_time = start_time + datetime.timedelta(seconds=random_seconds)
         location = random.choice(["Living Room", "Kitchen", "Bedroom", "Bathroom", "Stairs"])
@@ -159,13 +157,9 @@ def send_data_to_server(data, endpoint, type_name):
         try:
             response = requests.post(endpoint, headers=headers, json=payload)
             if response.status_code != 200:
-                # pass
                 tqdm.write(f"Error: {response.status_code} - {response.text}")
         except Exception as e:
             tqdm.write(f"Request failed: {e}")
-        
-        # Fast send
-        # time.sleep(0.001)
 
 # --- Main ---
 if __name__ == "__main__":
