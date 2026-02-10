@@ -284,13 +284,9 @@ async def get_posture_transitions(hours: float = 24.0, user_data: Dict[str, Any]
     user_id = user_data.get("uid")
     
     # Calculate window period dynamically based on range
-    # < 10 mins -> 10s windows
-    # < 30 mins -> 30s windows
-    # < 3 hours -> 1m windows
-    # Else -> 5m windows
-    if hours <= 0.17: # ~10 mins
+    if hours <= 0.17: # ~10 mins -> 10s windows
         window_period = "10s"
-    elif hours <= 0.5: # 30 mins
+    elif hours <= 0.5: # 30 mins -> 30s windows
         window_period = "30s"
     elif hours <= 3:
         window_period = "1m"
