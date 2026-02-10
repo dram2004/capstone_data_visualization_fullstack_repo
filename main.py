@@ -26,23 +26,16 @@ from firebase_setup import get_firebase_credentials
 # import trigger_vapi_call from call_agent.py
 try:
     from call_agent import trigger_vapi_call
-except ImportError: # in case the import didnt work
+except ImportError: 
     print("Warning: call_agent.py not found. AI calls will fail.")
     def trigger_vapi_call(phone): return None
-
 
 # --- Load Config ---
 load_dotenv()
 backend_app = FastAPI(title="GuardianSense Backend API", version="1.0.0")
 
 # --- CORS ---
-# origins = [
-#     "http://localhost:3000",
-#     "http://10.244.231.159:3000", # Your phone's IP
-#     # Add your ngrok URL here if you use it
-#     "https://7ec85d807176.ngrok-free.app"
-# ]
-backend_app.add_middleware( # allows all origins (at least till after migration)
+backend_app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_credentials=True,
@@ -51,7 +44,6 @@ backend_app.add_middleware( # allows all origins (at least till after migration)
 )
 
 # --- Service Initialization ---
-# InfluxDB setup
 influx_url = os.getenv("INFLUXDB_URL")
 influx_token = os.getenv("INFLUXDB_TOKEN")
 influx_org = "dev team"
@@ -65,7 +57,7 @@ try:
 except Exception as e:
     print(f"Error connecting to InfluxDB: {e}")
     client = None
-# firebase setup
+
 try:
     user_cred = get_firebase_credentials()
     if not firebase_admin._apps:
@@ -110,77 +102,60 @@ class ActivityStat(BaseModel): description: str; value: str
 # --- Class For Connection Manager ---
 class ConnectionManager:
     def __init__(self):
-        # when initializing class:
-        # 1) need to set active viewers to the frontend 
         self.active_viewers: List[WebSocket] = []
-        # 2) need to set the source to raspberryPi
         self.active_source: WebSocket | None = None
     
-    # method for connecting the viewer --> frontend
     async def connect_viewer(self, websocket: WebSocket):
-        await websocket.accept() # waits till connection is accepted by the viewer
-        self.active_viewers.append(websocket) # adding websocket to the active_viewers list
-        print(f"Viewer has connected via websocket. Total connections: {len(self.active_viewers)}")
+        await websocket.accept()
+        self.active_viewers.append(websocket)
+        print(f"Viewer connected. Total: {len(self.active_viewers)}")
 
-    # method for disconnecting the viewer
     def disconnect_viewer(self, websocket: WebSocket):
-        if websocket in self.active_viewers: # if websocket exists in active_viewers, remove it
+        if websocket in self.active_viewers:
             self.active_viewers.remove(websocket)
-            print(f"Viewer disconnected. Remaining: {len(self.active_viewers)}")
 
-    # method for connecting source (Razz)
     async def connect_source(self, websocket: WebSocket):
-        # await websocket.accept() # wait until websocket connection accepted by the Pi
-        self.active_source = websocket # set the connected websocket to the active source
-        print("--- RaspberryPi Successfully Connected ---")
+        self.active_source = websocket
+        print("--- RaspberryPi Connected ---")
     
-    # method for disconnecting the source (Razz leaving)
     def disconnect_source(self):
-        self.active_source = None # set active source variable to None
+        self.active_source = None
         print("--- RaspberryPi Disconnected ---")
 
-    # method for broadcasting websocket received message to the viewer
     async def broadcast_to_viewers(self, message: str):
-        # relay JSON string received from the Pi to all connected frontends
-        for connection in self.active_viewers: # loop going through all connections present in active viewers list
+        for connection in self.active_viewers:
             try:
-                await connection.send_text(message) # wait till connection finishes sending Json message
+                await connection.send_text(message)
             except Exception as e:
-                print(f"Error broadcasting to frontend: {e}")
+                print(f"Broadcast error: {e}")
 
-# initialize connection manager object with the name 'manager'
 manager = ConnectionManager() 
 
-# --- Helper Functions (No change) ---
+# --- Helper Functions ---
 async def log_2_DB(measurement: str, tags: dict, fields: dict, timestamp: Optional[str] = None):
-    # ... (same as your current file) ...
     if not client: return
-    # Create the point and manually set its time
     point = Point(measurement)
     if timestamp:
-        point = point.time(timestamp) # Use the historical timestamp
+        point = point.time(timestamp)
     else:
-        point = point.time(datetime.datetime.utcnow(), WritePrecision.NS) # Fallback to now
+        point = point.time(datetime.datetime.utcnow(), WritePrecision.NS)
     
     for key, value in tags.items(): point = point.tag(key, value)
     for key, value in fields.items(): point = point.field(key, value)
     try:
         write_api.write(bucket=influx_bucket, org=influx_org, record=point)
-        print(f"Successfully logged '{measurement}' for user {tags.get('user_id')}")
+        print(f"Logged '{measurement}' for {tags.get('user_id')}")
     except Exception as e:
         print(f"Error logging to InfluxDB: {e}")
 
 async def send_FCM_alert(token: str, user_id: str, location: str):
     try:
-        # Capture precise send time
         send_time_ms = str(int(time.time() * 1000))
-        print(f"--- LATENCY TEST: Sending alert at {send_time_ms} ms ---")
-        # build notification message
         message = messaging.Message(
             data={
                 "title": "🚨 EMERGENCY: Fall Detected! 🚨",
-                "body": f"A potential fall has been detected for user {user_id} near {location}.",
-                "sent_timestamp": send_time_ms # <--- ADD THIS FIELD
+                "body": f"Potential fall detected for user {user_id} near {location}.",
+                "sent_timestamp": send_time_ms
             },
             android=messaging.AndroidConfig(priority="high"),
             apns=messaging.APNSConfig(
@@ -190,31 +165,34 @@ async def send_FCM_alert(token: str, user_id: str, location: str):
             token=token,
         )
         response = messaging.send(message)
-        print(f"Successfully sent FCM message: {response}")
+        print(f"FCM Sent: {response}")
         return response
     except Exception as e:
-        print(f"Error sending FCM message: {e}")
+        print(f"FCM Error: {e}")
         return None
 
-# --- API Endpoints ---
+# --- Helper to format Flux duration ---
+def get_flux_duration(hours: float) -> str:
+    """Converts float hours to a Flux-compatible minute/hour string."""
+    minutes = int(hours * 60)
+    # Ensure at least 1m to prevent 0m errors
+    if minutes < 1: minutes = 1
+    return f"{minutes}m"
 
+# --- API Endpoints ---
 @backend_app.get("/")
 def read_root(): return {"status": "GuardianSense API is running"}
 
-# --- WebSocket Endpoints For Streaming Point Cloud from Pi to Frontend ---
 @backend_app.websocket("/ws/viewer")
 async def websocket_viewer(websocket: WebSocket):
     await manager.connect_viewer(websocket)
     try:
-        while True:
-            await websocket.receive_text()
+        while True: await websocket.receive_text()
     except WebSocketDisconnect:
         manager.disconnect_viewer(websocket)
 
 @backend_app.websocket("/ws/source")
 async def websocket_source(websocket: WebSocket):
-    # Cloud Run (The Infrastructure) handles the auth before the request 
-    # ever reaches this line. If we are here, the connection is authenticated.
     await websocket.accept()
     await manager.connect_source(websocket)
     try:
@@ -227,47 +205,31 @@ async def websocket_source(websocket: WebSocket):
         print(f"Source Error: {e}")
         manager.disconnect_source()
 
-# --- USER-FACING (JWT Secured) ---
 @backend_app.post("/api/v1/register-device")
 async def register_device(registration: DeviceRegistration, user_data: Dict[str, Any] = Depends(get_current_user)):
-    # ... (same as your current file) ...
     user_id = user_data.get("uid")
     token = registration.device_token
-    if not db: raise HTTPException(status_code=500, detail="Firestore client not available")
+    if not db: raise HTTPException(status_code=500, detail="Firestore unavailable")
     try:
-        user_doc_ref = db.collection("users").document(user_id)
-        user_doc_ref.update({"fcm_token": token, "fcm_token_updated_at": datetime.datetime.utcnow()})
-        return {"status": "success", "message": f"Device registered for user {user_id}"}
+        db.collection("users").document(user_id).update({"fcm_token": token, "fcm_token_updated_at": datetime.datetime.utcnow()})
+        return {"status": "success", "message": "Device registered"}
     except Exception as e:
-        raise HTTPException(status_code=500, detail="Could not register device token.")
+        raise HTTPException(status_code=500, detail="Registration failed")
 
-# endpoint for addiing phone number to users information
 @backend_app.post("/api/v1/update-profile") 
 async def update_profile(profile: UserProfileUpdate, user_data: Dict[str, Any] = Depends(get_current_user)):
-    """
-    Updates the user's Firestore profile with a phone number.
-    Expected format: E.164 (e.g., +15551234567)
-    """
     user_id = user_data.get("uid")
-    if not db: 
-        raise HTTPException(status_code=500, detail="Firestore client not available")
-    
+    if not db: raise HTTPException(status_code=500, detail="Firestore unavailable")
     try:
-        user_doc_ref = db.collection("users").document(user_id)
-        # set with merge=True ensures we don't overwrite existing fields (like fcm_token)
-        # and creates the document if it doesn't exist yet (new users).
-        user_doc_ref.set({
+        db.collection("users").document(user_id).set({
             "phone_number": profile.phone_number,
             "updated_at": datetime.datetime.utcnow()
         }, merge=True)
-        
-        return {"status": "success", "message": f"Profile updated for user {user_id}"}
+        return {"status": "success", "message": "Profile updated"}
     except Exception as e:
-        print(f"Error updating profile: {e}")
-        raise HTTPException(status_code=500, detail="Could not update user profile.")
+        print(f"Profile Update Error: {e}")
+        raise HTTPException(status_code=500, detail="Update failed")
 
-
-# --- ML-FACING (API Key Secured) ---
 @backend_app.post("/api/v1/ml/data")
 async def write_ml_data(data: MLDataPoint, is_authenticated: bool = Depends(get_api_key)):
     await log_2_DB(
@@ -276,46 +238,36 @@ async def write_ml_data(data: MLDataPoint, is_authenticated: bool = Depends(get_
         fields={"value": data.value},
         timestamp=data.timestamp
     )
-    return {"status": "success", "message": f"Data point written for user {data.user_id}"}
+    return {"status": "success"}
 
 @backend_app.post("/api/v1/ml/emergency")
 async def trigger_ml_alert(alert: MLEmergencyAlert, is_authenticated: bool = Depends(get_api_key)):
-    
     user_id = alert.user_id; location = alert.location
-    if not db: raise HTTPException(status_code=500, detail="Firestore client not available")
-
-    token = None
-    phone_number = None 
+    if not db: raise HTTPException(status_code=500, detail="Firestore unavailable")
+    token = None; phone_number = None 
     try:
         user_doc = db.collection("users").document(user_id).get()
-        if not user_doc.exists: raise HTTPException(status_code=404, detail="User profile not found")
-        
-        user_data = user_doc.to_dict()
-        # get phone number and fcm token from firestore
-        token = user_data.get("fcm_token")
-        phone_number = user_data.get("phone_number")
-
+        if not user_doc.exists: raise HTTPException(status_code=404, detail="User not found")
+        data = user_doc.to_dict()
+        token = data.get("fcm_token")
+        phone_number = data.get("phone_number")
     except Exception as e:
-        raise HTTPException(status_code=500, detail="Could not retrieve user profile.")
+        raise HTTPException(status_code=500, detail="Profile Error")
     
-    # send FCM notification
     notified = False
     if token:
-        fcm_response = await send_FCM_alert(token=token, user_id=user_id, location=location)
-        notified = fcm_response is not None
+        resp = await send_FCM_alert(token, user_id, location)
+        notified = resp is not None
     
-    # trigger AI agent phonecall
     call_initiated = False
     if phone_number:
         try:
-            print(f"Attempiting to use Vapi AI voice agent to call {phone_number}...")
-            call_result = trigger_vapi_call(phone_number) # call function from call_agent.py
-            if call_result:
-                call_initiated = True
+            print(f"Calling {phone_number} via Vapi...")
+            if trigger_vapi_call(phone_number): call_initiated = True
         except Exception as e:
-            print(f"Error triggering Vapi call: {e}")
+            print(f"Vapi Error: {e}")
     else:
-        print(f"No phone number found for user {user_id} in Firestore")
+        print(f"No phone for {user_id}")
 
     await log_2_DB(
         measurement="fall_event",
@@ -323,45 +275,33 @@ async def trigger_ml_alert(alert: MLEmergencyAlert, is_authenticated: bool = Dep
         fields={"location": location, "notified": notified, "call_initiated": call_initiated},
         timestamp=alert.timestamp
     )
+    return {"status": "success", "message": f"Processed. FCM: {notified}, Call: {call_initiated}"}
 
-    message = f"Emergency processed. FCM: {'Sent' if notified else 'Skipped'}, Call: {'Initiated' if call_initiated else 'Skipped'}"
-    status_type = "success" if (notified or call_initiated) else "warning"
-
-    return {"status": status_type, "message": message}
-
-# --- REAL QUERY ENDPOINTS (JWT Secured) ---
-# This is the new section that replaces all mock data.
-
-def get_time_filter(time_range_hours: int, user_id: str):
-    """Helper to create the main Flux query filter"""
-    return f'''
-    from(bucket: "{influx_bucket}")
-      |> range(start: -{time_range_hours}h)
-      |> filter(fn: (r) => r["_measurement"] == "posture" or r["_measurement"] == "fall_event")
-      |> filter(fn: (r) => r["user_id"] == "{user_id}")
-    '''
+# --- QUERY ENDPOINTS (Updated for Minute-Level Precision) ---
 
 @backend_app.get("/api/v1/query/posture-transitions", response_model=List[TimeDataPoint])
-async def get_posture_transitions(hours: int = 24, user_data: Dict[str, Any] = Depends(get_current_user)):
-    """Returns raw posture data, downsampled for the transition chart."""
+async def get_posture_transitions(hours: float = 24.0, user_data: Dict[str, Any] = Depends(get_current_user)):
     user_id = user_data.get("uid")
     
-    # --- THIS IS THE FIX ---
-    # Determine the window period based on the time range
-    # e.g., for 24h, group data into 5-minute windows
-    # for 1h, group data into 1-minute windows
-    window_period = "5m"
-    if hours <= 3:
+    # Calculate window period dynamically based on range
+    # < 10 mins -> 10s windows
+    # < 30 mins -> 30s windows
+    # < 3 hours -> 1m windows
+    # Else -> 5m windows
+    if hours <= 0.17: # ~10 mins
+        window_period = "10s"
+    elif hours <= 0.5: # 30 mins
+        window_period = "30s"
+    elif hours <= 3:
         window_period = "1m"
-    elif hours <= 12:
-        window_period = "3m"
+    else:
+        window_period = "5m"
 
-    # This query groups data into time windows (e.g., 5m)
-    # and returns the *last* posture seen in that window.
-    # This creates a much cleaner chart.
+    range_str = get_flux_duration(hours)
+
     flux_query = f'''
     from(bucket: "{influx_bucket}")
-      |> range(start: -{hours}h)
+      |> range(start: -{range_str})
       |> filter(fn: (r) => r["_measurement"] == "posture")
       |> filter(fn: (r) => r["user_id"] == "{user_id}")
       |> aggregateWindow(every: {window_period}, fn: last, createEmpty: false)
@@ -372,16 +312,13 @@ async def get_posture_transitions(hours: int = 24, user_data: Dict[str, Any] = D
         data = [{"time": r.get_time(), "value": r.get_value()} for table in result for r in table.records]
         return data
     except Exception as e:
-        print(f"Error querying InfluxDB: {e}")
+        print(f"Influx Error: {e}")
         raise HTTPException(status_code=500, detail="Error fetching posture data")
 
 @backend_app.get("/api/v1/query/latest-posture", response_model=Optional[TimeDataPoint])
 async def get_latest_posture(user_data: Dict[str, Any] = Depends(get_current_user)):
-    """Returns the single most recent posture."""
     user_id = user_data.get("uid")
-    
-    # --- THIS IS THE FIX ---
-    # Removed the Python comments (#) from inside the query string
+    # Just look at last 24h for "latest" to avoid scanning forever
     flux_query = f'''
     from(bucket: "{influx_bucket}")
       |> range(start: -24h)
@@ -389,52 +326,46 @@ async def get_latest_posture(user_data: Dict[str, Any] = Depends(get_current_use
       |> filter(fn: (r) => r["user_id"] == "{user_id}")
       |> last()
     '''
-    # --- END OF FIX ---
-    
     try:
         result = query_api.query(org=influx_org, query=flux_query)
-        # A safer check that also handles "no results found"
         if result and len(result) > 0 and len(result[0].records) > 0:
             r = result[0].records[0]
             return {"time": r.get_time(), "value": r.get_value()}
-        return None # No data found
+        return None 
     except Exception as e:
-        print(f"Error querying latest posture: {e}") # Added logging
+        print(f"Latest Posture Error: {e}")
         raise HTTPException(status_code=500, detail="Error fetching latest posture")
 
 @backend_app.get("/api/v1/query/posture-percentage", response_model=List[PosturePercentage])
-async def get_posture_percentage(hours: int = 24, user_data: Dict[str, Any] = Depends(get_current_user)):
-    """Calculates the percentage of time spent in each posture."""
+async def get_posture_percentage(hours: float = 24.0, user_data: Dict[str, Any] = Depends(get_current_user)):
     user_id = user_data.get("uid")
+    range_str = get_flux_duration(hours)
     
-    # This is the corrected, working Flux query
+    # FIXED: Added int(v: r._value) casting to prevent "string == int" errors
     flux_query = f'''
     import "contrib/tomhollingworth/events"
     
     base = from(bucket: "{influx_bucket}")
-      |> range(start: -{hours}h)
+      |> range(start: -{range_str})
       |> filter(fn: (r) => r["_measurement"] == "posture")
       |> filter(fn: (r) => r["user_id"] == "{user_id}")
       |> events.duration(unit: 1s, columnName: "duration")
 
-    // Get the total duration of all events
     totalDuration = base
       |> sum(column: "duration")
       |> findRecord(fn: (key) => true, idx: 0)
 
-    // Calculate sum for each posture and divide by total
     base
       |> group(columns: ["_value"])
       |> sum(column: "duration")
       |> group()
       |> map(fn: (r) => ({{
             _value: r._value,
-            // Use float(v: ...) for both, and use the totalDuration variable
             percentage: (float(v: r.duration) / float(v: totalDuration.duration)) * 100.0
         }}))
       |> map(fn: (r) => ({{
-            posture: if r._value == 0 then "Laying"
-                     else if r._value == 1 then "Sitting"
+            posture: if int(v: r._value) == 0 then "Laying"
+                     else if int(v: r._value) == 1 then "Sitting"
                      else "Standing",
             percentage: r.percentage
         }}))
@@ -443,126 +374,110 @@ async def get_posture_percentage(hours: int = 24, user_data: Dict[str, Any] = De
         result = query_api.query(org=influx_org, query=flux_query)
         data = [{"posture": r.values.get("posture"), "percentage": r.values.get("percentage")} for table in result for r in table.records]
         
-        # Ensure all postures are present, even if 0%
-        present_postures = {d["posture"] for d in data}
-        if "Laying" not in present_postures: data.append({"posture": "Laying", "percentage": 0.0})
-        if "Sitting" not in present_postures: data.append({"posture": "Sitting", "percentage": 0.0})
-        if "Standing" not in present_postures: data.append({"posture": "Standing", "percentage": 0.0})
-        
+        # Fill missing with 0
+        present = {d["posture"] for d in data}
+        for p in ["Laying", "Sitting", "Standing"]:
+            if p not in present: data.append({"posture": p, "percentage": 0.0})
         return data
     except Exception as e:
-        print(f"Error in percentage query: {e}")
-        raise HTTPException(status_code=500, detail="Error calculating percentages")
+        print(f"Percentage Query Error: {e}")
+        # Return empty safe response instead of 500ing the whole dash
+        return [
+            {"posture": "Laying", "percentage": 0},
+            {"posture": "Sitting", "percentage": 0},
+            {"posture": "Standing", "percentage": 0}
+        ]
 
 @backend_app.get("/api/v1/query/fall-log", response_model=List[FallEvent])
-async def get_fall_log(hours: int = 24, user_data: Dict[str, Any] = Depends(get_current_user)):
-    """Returns a log of all fall events in the time range."""
+async def get_fall_log(hours: float = 24.0, user_data: Dict[str, Any] = Depends(get_current_user)):
     user_id = user_data.get("uid")
-    
-    # This query finds all fall_event fields, pivots them so 'location'
-    # and 'notified' are in the same row, and sorts by time.
+    range_str = get_flux_duration(hours)
+
     flux_query = f'''
     from(bucket: "{influx_bucket}")
-      |> range(start: -{hours}h)
+      |> range(start: -{range_str})
       |> filter(fn: (r) => r["_measurement"] == "fall_event")
       |> filter(fn: (r) => r["user_id"] == "{user_id}")
       |> filter(fn: (r) => r["_field"] == "location" or r["_field"] == "notified")
       |> pivot(rowKey:["_time"], columnKey: ["_field"], valueColumn: "_value")
       |> sort(columns: ["_time"], desc: true)
     '''
-    
     try:
         result = query_api.query(org=influx_org, query=flux_query)
         data = []
         for table in result:
             for r in table.records:
-                # --- THIS IS THE FIX ---
-                # Use r.values.get() instead of r.get_value_by_key()
                 data.append({
                     "time": r.get_time(),
                     "location": r.values.get("location"),
-                    "notified": r.values.get("notified")
+                    "notified": bool(r.values.get("notified"))
                 })
         return data
     except Exception as e:
-        print(f"Error querying fall log: {e}") # Added logging
-        raise HTTPException(status_code=500, detail="Error fetching fall log")
+        print(f"Fall Log Error: {e}")
+        raise HTTPException(status_code=500, detail="Error fetching logs")
 
 @backend_app.get("/api/v1/query/activity-stats", response_model=List[ActivityStat])
-async def get_activity_stats(hours: int = 24, user_data: Dict[str, Any] = Depends(get_current_user)):
-    """
-    Calculates the longest continuous duration spent in each posture 
-    based on REAL data from InfluxDB.
-    """
+async def get_activity_stats(hours: float = 24.0, user_data: Dict[str, Any] = Depends(get_current_user)):
     user_id = user_data.get("uid")
-    
-    # 1. Fetch raw posture data for the time range
+    range_str = get_flux_duration(hours)
+
     flux_query = f'''
     from(bucket: "{influx_bucket}")
-      |> range(start: -{hours}h)
+      |> range(start: -{range_str})
       |> filter(fn: (r) => r["_measurement"] == "posture")
       |> filter(fn: (r) => r["user_id"] == "{user_id}")
       |> sort(columns: ["_time"])
     '''
-    
     try:
         result = query_api.query(org=influx_org, query=flux_query)
-        points = []
-        for table in result:
-            for r in table.records:
-                points.append({"time": r.get_time(), "value": r.get_value()})
+        points = [{"time": r.get_time(), "value": r.get_value()} for table in result for r in table.records]
         
-        # If no data, return zeros
-        if not points:
+        # Default response
+        def mk_stats(l=0, si=0, st=0):
              return [
-                {"description": "Longest time spent laying", "value": "0h 0m"},
-                {"description": "Longest time spent sitting", "value": "0h 0m"},
-                {"description": "Longest time spent standing", "value": "0h 0m"}
+                {"description": "Longest time spent laying", "value": l},
+                {"description": "Longest time spent sitting", "value": si},
+                {"description": "Longest time spent standing", "value": st}
             ]
+        
+        if not points: return mk_stats("0m", "0m", "0m")
 
-        # 2. Python Logic: Calculate max streaks
-        # 0=Laying, 1=Sitting, 2=Standing
-        max_durations = {0: datetime.timedelta(0), 1: datetime.timedelta(0), 2: datetime.timedelta(0)}
+        max_durations = {0: 0, 1: 0, 2: 0} # store seconds
         
         current_posture = points[0]['value']
         start_time = points[0]['time']
         
+        # Safe casting helper
+        def to_int(val):
+            try: return int(val)
+            except: return 0
+
+        current_posture = to_int(current_posture)
+
         for i in range(1, len(points)):
             p = points[i]
-            # If posture changed, we end the current "streak"
-            if p['value'] != current_posture:
-                duration = p['time'] - start_time
-                
-                # Check if this was the longest streak so far for this posture
-                if duration > max_durations.get(current_posture, datetime.timedelta(0)):
+            val = to_int(p['value'])
+            if val != current_posture:
+                duration = (p['time'] - start_time).total_seconds()
+                if duration > max_durations.get(current_posture, 0):
                     max_durations[current_posture] = duration
-                
-                # Start tracking the new streak
-                current_posture = p['value']
+                current_posture = val
                 start_time = p['time']
                 
-        # Handle the final streak (from the last change until the last data point)
-        last_duration = points[-1]['time'] - start_time
-        if last_duration > max_durations.get(current_posture, datetime.timedelta(0)):
+        # Last segment
+        last_duration = (points[-1]['time'] - start_time).total_seconds()
+        if last_duration > max_durations.get(current_posture, 0):
              max_durations[current_posture] = last_duration
 
-        # 3. Helper to format "1h 30m"
-        def format_duration(td):
-            total_seconds = int(td.total_seconds())
-            hours = total_seconds // 3600
-            minutes = (total_seconds % 3600) // 60
-            return f"{hours}h {minutes}m"
+        def fmt(secs):
+            h = int(secs // 3600)
+            m = int((secs % 3600) // 60)
+            if h > 0: return f"{h}h {m}m"
+            return f"{m}m"
 
-        return [
-            {"description": "Longest time spent laying", "value": format_duration(max_durations[0])},
-            {"description": "Longest time spent sitting", "value": format_duration(max_durations[1])},
-            {"description": "Longest time spent standing", "value": format_duration(max_durations[2])}
-        ]
+        return mk_stats(fmt(max_durations[0]), fmt(max_durations[1]), fmt(max_durations[2]))
 
     except Exception as e:
-        print(f"Error calculating activity stats: {e}")
-        # Return empty stats on error so dashboard doesn't crash
-        return [
-            {"description": "Longest time spent laying", "value": "Error"},
-            {"description": "Longest time spent sitting", "value": "Error"}
-        ]
+        print(f"Stats Error: {e}")
+        return [{"description": "Error", "value": "Check Logs"}]
