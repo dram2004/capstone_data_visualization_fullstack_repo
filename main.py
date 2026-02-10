@@ -171,7 +171,6 @@ async def send_FCM_alert(token: str, user_id: str, location: str):
         print(f"FCM Error: {e}")
         return None
 
-# --- Helper to format Flux duration ---
 def get_flux_duration(hours: float) -> str:
     """Converts float hours to a Flux-compatible minute/hour string."""
     minutes = int(hours * 60)
@@ -337,7 +336,7 @@ async def get_posture_percentage(hours: float = 24.0, user_data: Dict[str, Any] 
     user_id = user_data.get("uid")
     range_str = get_flux_duration(hours)
     
-    # FIXED: Added int(v: r._value) casting to prevent "string == int" errors
+    # FIXED: Added int(v: r._value) casting
     flux_query = f'''
     import "contrib/tomhollingworth/events"
     
@@ -370,14 +369,12 @@ async def get_posture_percentage(hours: float = 24.0, user_data: Dict[str, Any] 
         result = query_api.query(org=influx_org, query=flux_query)
         data = [{"posture": r.values.get("posture"), "percentage": r.values.get("percentage")} for table in result for r in table.records]
         
-        # Fill missing with 0
         present = {d["posture"] for d in data}
         for p in ["Laying", "Sitting", "Standing"]:
             if p not in present: data.append({"posture": p, "percentage": 0.0})
         return data
     except Exception as e:
         print(f"Percentage Query Error: {e}")
-        # Return empty safe response instead of 500ing the whole dash
         return [
             {"posture": "Laying", "percentage": 0},
             {"posture": "Sitting", "percentage": 0},
@@ -429,7 +426,6 @@ async def get_activity_stats(hours: float = 24.0, user_data: Dict[str, Any] = De
         result = query_api.query(org=influx_org, query=flux_query)
         points = [{"time": r.get_time(), "value": r.get_value()} for table in result for r in table.records]
         
-        # Default response
         def mk_stats(l=0, si=0, st=0):
              return [
                 {"description": "Longest time spent laying", "value": l},
@@ -444,7 +440,6 @@ async def get_activity_stats(hours: float = 24.0, user_data: Dict[str, Any] = De
         current_posture = points[0]['value']
         start_time = points[0]['time']
         
-        # Safe casting helper
         def to_int(val):
             try: return int(val)
             except: return 0
@@ -461,7 +456,6 @@ async def get_activity_stats(hours: float = 24.0, user_data: Dict[str, Any] = De
                 current_posture = val
                 start_time = p['time']
                 
-        # Last segment
         last_duration = (points[-1]['time'] - start_time).total_seconds()
         if last_duration > max_durations.get(current_posture, 0):
              max_durations[current_posture] = last_duration
