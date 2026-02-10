@@ -284,13 +284,9 @@ async def get_posture_transitions(hours: float = 24.0, user_data: Dict[str, Any]
     user_id = user_data.get("uid")
     
     # Calculate window period dynamically based on range
-    # < 10 mins -> 10s windows
-    # < 30 mins -> 30s windows
-    # < 3 hours -> 1m windows
-    # Else -> 5m windows
-    if hours <= 0.17: # ~10 mins
+    if hours <= 0.17: # ~10 mins -> 10s windows
         window_period = "10s"
-    elif hours <= 0.5: # 30 mins
+    elif hours <= 0.5: # 30 mins -> 30s windows
         window_period = "30s"
     elif hours <= 3:
         window_period = "1m"
@@ -318,7 +314,6 @@ async def get_posture_transitions(hours: float = 24.0, user_data: Dict[str, Any]
 @backend_app.get("/api/v1/query/latest-posture", response_model=Optional[TimeDataPoint])
 async def get_latest_posture(user_data: Dict[str, Any] = Depends(get_current_user)):
     user_id = user_data.get("uid")
-    # Just look at last 24h for "latest" to avoid scanning forever
     flux_query = f'''
     from(bucket: "{influx_bucket}")
       |> range(start: -24h)
@@ -341,7 +336,7 @@ async def get_posture_percentage(hours: float = 24.0, user_data: Dict[str, Any] 
     user_id = user_data.get("uid")
     range_str = get_flux_duration(hours)
     
-    # FIXED: Added int(v: r._value) casting to prevent "string == int" errors
+    # FIXED: Added int(v: r._value) casting
     flux_query = f'''
     import "contrib/tomhollingworth/events"
     
@@ -374,14 +369,12 @@ async def get_posture_percentage(hours: float = 24.0, user_data: Dict[str, Any] 
         result = query_api.query(org=influx_org, query=flux_query)
         data = [{"posture": r.values.get("posture"), "percentage": r.values.get("percentage")} for table in result for r in table.records]
         
-        # Fill missing with 0
         present = {d["posture"] for d in data}
         for p in ["Laying", "Sitting", "Standing"]:
             if p not in present: data.append({"posture": p, "percentage": 0.0})
         return data
     except Exception as e:
         print(f"Percentage Query Error: {e}")
-        # Return empty safe response instead of 500ing the whole dash
         return [
             {"posture": "Laying", "percentage": 0},
             {"posture": "Sitting", "percentage": 0},
@@ -433,7 +426,6 @@ async def get_activity_stats(hours: float = 24.0, user_data: Dict[str, Any] = De
         result = query_api.query(org=influx_org, query=flux_query)
         points = [{"time": r.get_time(), "value": r.get_value()} for table in result for r in table.records]
         
-        # Default response
         def mk_stats(l=0, si=0, st=0):
              return [
                 {"description": "Longest time spent laying", "value": l},
@@ -448,7 +440,6 @@ async def get_activity_stats(hours: float = 24.0, user_data: Dict[str, Any] = De
         current_posture = points[0]['value']
         start_time = points[0]['time']
         
-        # Safe casting helper
         def to_int(val):
             try: return int(val)
             except: return 0
@@ -465,7 +456,6 @@ async def get_activity_stats(hours: float = 24.0, user_data: Dict[str, Any] = De
                 current_posture = val
                 start_time = p['time']
                 
-        # Last segment
         last_duration = (points[-1]['time'] - start_time).total_seconds()
         if last_duration > max_durations.get(current_posture, 0):
              max_durations[current_posture] = last_duration
