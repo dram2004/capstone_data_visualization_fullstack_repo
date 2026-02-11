@@ -356,16 +356,17 @@ def process_clinical_data(user_id: str, days: int = 1):
       |> range(start: -{range_str})
       |> filter(fn: (r) => r["_measurement"] == "posture")
       |> filter(fn: (r) => r["user_id"] == "{user_id}")
-      |> sort(columns: ["_time"])
+      |> sort(columns: ["_time"], desc: false) 
     '''
+    # Note: explicitly set desc: false to guarantee ascending order
     
-    # Query 2: Fall Events
+    # Query 2: Fall Events (Filtered by location to count unique events)
     fall_query = f'''
     from(bucket: "{influx_bucket}")
       |> range(start: -{range_str})
       |> filter(fn: (r) => r["_measurement"] == "fall_event")
       |> filter(fn: (r) => r["user_id"] == "{user_id}")
-      |> filter(fn: (r) => r["_field"] == "location")  // <--- ADD THIS LINE
+      |> filter(fn: (r) => r["_field"] == "location") 
       |> count()
     '''
 
@@ -373,8 +374,8 @@ def process_clinical_data(user_id: str, days: int = 1):
         "fall_count": 0,
         "restless_events": 0,
         "active_hours": 0.0,
-        "sitting_hours": 0.0, # NEW
-        "laying_hours": 0.0,  # NEW
+        "sitting_hours": 0.0, 
+        "laying_hours": 0.0,  
         "sts_transitions": 0
     }
 
@@ -403,26 +404,29 @@ def process_clinical_data(user_id: str, days: int = 1):
                 stats["sts_transitions"] += 1
             
             # 2. Restlessness (Nighttime Laying -> Active)
+            # Adjust hour for timezone if needed, currently using UTC hour
             hour = curr['time'].hour 
             if (hour >= 22 or hour < 7) and prev['value'] == 0 and curr['value'] > 0:
                 stats["restless_events"] += 1
 
-            # 3. Duration Accumulation
-            # We calculate how long the PREVIOUS state lasted until this new point
-            duration = (curr['time'] - prev['time']).total_seconds()
-            if duration < 3600: # Ignore massive gaps (sensor offline)
+            # 3. Duration Accumulation (The Fix)
+            # Use abs() to prevent negative time if sort fails
+            duration = abs((curr['time'] - prev['time']).total_seconds())
+            
+            # Sanity Check: If gap is > 4 hours, sensor was probably off. Ignore it.
+            if duration < 14400: 
                 state = prev['value']
-                if state == 2: # Standing
+                if state == 2: 
                     stats["active_hours"] += duration
-                elif state == 1: # Sitting
+                elif state == 1: 
                     stats["sitting_hours"] += duration
-                elif state == 0: # Laying
+                elif state == 0: 
                     stats["laying_hours"] += duration
 
         # Convert seconds to hours
-        stats["active_hours"] /= 3600.0
-        stats["sitting_hours"] /= 3600.0
-        stats["laying_hours"] /= 3600.0
+        stats["active_hours"] = round(stats["active_hours"] / 3600.0, 1)
+        stats["sitting_hours"] = round(stats["sitting_hours"] / 3600.0, 1)
+        stats["laying_hours"] = round(stats["laying_hours"] / 3600.0, 1)
 
     except Exception as e:
         print(f"Data Processing Error: {e}")
