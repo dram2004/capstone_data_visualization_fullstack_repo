@@ -40,7 +40,7 @@ export default function DashboardPage() {
   // --- State ---
   const [errorMsg, setErrorMsg] = useState('');
   
-  // Default to 1 hour for immediate data visibility
+  // Default to 1 hour
   const [timeRange, setTimeRange] = useState(1); 
   
   const [latestPosture, setLatestPosture] = useState(null);
@@ -93,9 +93,9 @@ export default function DashboardPage() {
               data: transRes.data.map(p => p.value),
               backgroundColor: transRes.data.map(p => postureColors[p.value]),
               borderColor: transRes.data.map(p => postureColors[p.value]),
-              stepped: true, // Makes lines look like logical steps
-              pointRadius: 0, // Hides the 1000+ individual dots
-              pointHitRadius: 10, // Allows hovering even if dots are invisible
+              stepped: true, // Clean stepped lines
+              pointRadius: 0, // Hides 1000+ individual dots
+              pointHitRadius: 10,
               borderWidth: 2,
             }]
           });
@@ -128,12 +128,15 @@ export default function DashboardPage() {
   const transitionChartOptions = {
     responsive: true, 
     maintainAspectRatio: false,
-    animation: false, // Disable animation for performance
+    animation: false,
+    elements: {
+      line: { tension: 0, borderWidth: 2 },
+      point: { radius: 0 }
+    },
     scales: {
       x: { 
         type: 'time', 
         time: { 
-          // Show seconds if range is very small (< 15 mins), else minutes
           unit: timeRange < 0.25 ? 'second' : (timeRange < 2 ? 'minute' : 'hour'),
           displayFormats: { 
              second: 'HH:mm:ss',
@@ -144,10 +147,7 @@ export default function DashboardPage() {
         grid: { display: false }
       },
       y: { 
-        ticks: { 
-          stepSize: 1, 
-          callback: (value) => postureMap[value] 
-        }, 
+        ticks: { stepSize: 1, callback: (value) => postureMap[value] }, 
         min: -0.5, 
         max: 2.5 
       }
@@ -170,7 +170,6 @@ export default function DashboardPage() {
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: '100vh', width: '100%' }}>
-      {/* --- Navigation Bar --- */}
       <AppBar position="static">
         <Toolbar>
           <Typography variant="h6" component="div" sx={{ flexGrow: 1 }}>
@@ -184,11 +183,9 @@ export default function DashboardPage() {
           </Tabs>
       </AppBar>
 
-      {/* --- Main Content --- */}
       <Box component="main" sx={{ flexGrow: 1, p: { xs: 2, md: 4 }, width: '100%' }}>
          {errorMsg && ( <Alert severity="error" sx={{ mb: 2 }}> {errorMsg} </Alert> )}
 
-        {/* --- Time Range Selector --- */}
         <Box sx={{ mb: 2, display: 'flex', justifyContent: 'flex-end' }}>
           <FormControl sx={{ minWidth: 200 }} size="small">
             <InputLabel>Time Range</InputLabel>
@@ -210,7 +207,6 @@ export default function DashboardPage() {
 
         <Grid container spacing={3} justifyContent="center"> 
           
-          {/* Stats Column */}
           <Grid item xs={12} md={3} container spacing={3} direction="column">
             <Grid item>
               <Card sx={{ height: '100%' }}>
@@ -242,7 +238,6 @@ export default function DashboardPage() {
             </Grid>
           </Grid>
           
-          {/* Charts Column */}
           <Grid item xs={12} md={9} container spacing={3} direction="column">
             <Grid item>
               <Paper sx={{ p: 2, height: '40vh', minHeight: 400 }}>
