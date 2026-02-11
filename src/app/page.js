@@ -93,8 +93,10 @@ export default function DashboardPage() {
               data: transRes.data.map(p => p.value),
               backgroundColor: transRes.data.map(p => postureColors[p.value]),
               borderColor: transRes.data.map(p => postureColors[p.value]),
-              stepped: true,
-              pointRadius: timeRange < 0.5 ? 3 : 0, // Show points only on zoomed-in views
+              stepped: true, // Makes lines look like logical steps
+              pointRadius: 0, // Hides the 1000+ individual dots
+              pointHitRadius: 10, // Allows hovering even if dots are invisible
+              borderWidth: 2,
             }]
           });
 
@@ -127,27 +129,25 @@ export default function DashboardPage() {
     responsive: true, 
     maintainAspectRatio: false,
     animation: false, // Disable animation for performance
-    elements: {
-      point: {
-        radius: 0, // Hide points to reduce clutter/jaggedness
-        hitRadius: 10 // Still allow hovering
-      },
-      line: {
-        tension: 0, // Keep lines straight (stepped)
-        borderWidth: 2
-      }
-    },
     scales: {
       x: { 
         type: 'time', 
         time: { 
+          // Show seconds if range is very small (< 15 mins), else minutes
           unit: timeRange < 0.25 ? 'second' : (timeRange < 2 ? 'minute' : 'hour'),
-          displayFormats: { second: 'HH:mm:ss', minute: 'HH:mm', hour: 'HH:mm' } 
+          displayFormats: { 
+             second: 'HH:mm:ss',
+             minute: 'HH:mm', 
+             hour: 'HH:mm' 
+          } 
         },
-        grid: { display: false } // Cleaner look
+        grid: { display: false }
       },
       y: { 
-        ticks: { stepSize: 1, callback: (value) => postureMap[value] }, 
+        ticks: { 
+          stepSize: 1, 
+          callback: (value) => postureMap[value] 
+        }, 
         min: -0.5, 
         max: 2.5 
       }
