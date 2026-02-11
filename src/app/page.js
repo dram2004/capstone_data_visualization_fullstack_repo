@@ -124,21 +124,33 @@ export default function DashboardPage() {
 
   // --- Chart Options ---
   const transitionChartOptions = {
-    responsive: true, maintainAspectRatio: false,
+    responsive: true, 
+    maintainAspectRatio: false,
+    animation: false, // Disable animation for performance
+    elements: {
+      point: {
+        radius: 0, // Hide points to reduce clutter/jaggedness
+        hitRadius: 10 // Still allow hovering
+      },
+      line: {
+        tension: 0, // Keep lines straight (stepped)
+        borderWidth: 2
+      }
+    },
     scales: {
       x: { 
         type: 'time', 
         time: { 
-          // Show seconds if range is very small (< 15 mins), else minutes
           unit: timeRange < 0.25 ? 'second' : (timeRange < 2 ? 'minute' : 'hour'),
-          displayFormats: { 
-             second: 'HH:mm:ss',
-             minute: 'HH:mm', 
-             hour: 'HH:mm' 
-          } 
-        } 
+          displayFormats: { second: 'HH:mm:ss', minute: 'HH:mm', hour: 'HH:mm' } 
+        },
+        grid: { display: false } // Cleaner look
       },
-      y: { ticks: { stepSize: 1, callback: (value) => postureMap[value] }, min: -0.5, max: 2.5 }
+      y: { 
+        ticks: { stepSize: 1, callback: (value) => postureMap[value] }, 
+        min: -0.5, 
+        max: 2.5 
+      }
     },
     plugins: { legend: { display: false } }
   };
