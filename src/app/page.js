@@ -25,6 +25,9 @@ import {
 } from '@mui/material';
 import Link from 'next/link';
 
+// Icons
+import DownloadIcon from '@mui/icons-material/Download'; // Added Icon
+
 ChartJS.register(
   CategoryScale, LinearScale, PointElement, LineElement, BarElement, Title, Tooltip, Legend, TimeScale
 );
@@ -39,17 +42,18 @@ export default function DashboardPage() {
 
   // --- State ---
   const [errorMsg, setErrorMsg] = useState('');
-  
-  // Default to 1 hour for immediate data visibility
   const [timeRange, setTimeRange] = useState(1); 
   
+  // Data State
   const [latestPosture, setLatestPosture] = useState(null);
   const [postureTransitions, setPostureTransitions] = useState(null);
   const [posturePercentage, setPosturePercentage] = useState(null);
   const [fallLog, setFallLog] = useState([]);
   const [activityStats, setActivityStats] = useState([]);
 
+  // UI State
   const [loading, setLoading] = useState(true);
+  const [generatingReport, setGeneratingReport] = useState(false); // New state for button loading
 
   // --- Auth Protection ---
   useEffect(() => {
@@ -57,6 +61,42 @@ export default function DashboardPage() {
       router.push('/login');
     }
   }, [currentUser, router]);
+
+  // --- Report Generation Handler ---
+  const handleGenerateReport = async () => {
+    setGeneratingReport(true);
+    setErrorMsg(''); // Clear previous errors
+    
+    try {
+      // 1. Request blob from backend
+      const response = await axiosInstance.get('/api/v1/report/generate', {
+        responseType: 'blob' // Critical: Tells axios to handle binary data
+      });
+
+      // 2. Create download link
+      const url = window.URL.createObjectURL(new Blob([response.data]));
+      const link = document.createElement('a');
+      link.href = url;
+      
+      // 3. Name the file with today's date
+      const dateStr = new Date().toISOString().split('T')[0];
+      link.setAttribute('download', `GuardianSense_Clinical_Report_${dateStr}.pdf`);
+      
+      // 4. Trigger download
+      document.body.appendChild(link);
+      link.click();
+      
+      // 5. Cleanup
+      link.parentNode.removeChild(link);
+      window.URL.revokeObjectURL(url);
+      
+    } catch (err) {
+      console.error("Report Generation Failed:", err);
+      setErrorMsg("Failed to generate report. Please try again.");
+    } finally {
+      setGeneratingReport(false);
+    }
+  };
 
   // --- Data Fetching ---
   useEffect(() => {
@@ -75,7 +115,6 @@ export default function DashboardPage() {
         setLoading(true);
         setErrorMsg('');
         try {
-          // Pass timeRange as float (backend now accepts float)
           const [transRes, latestRes, percentRes, fallRes, statsRes] = await Promise.all([
             axiosInstance.get(`/api/v1/query/posture-transitions?hours=${timeRange}`),
             axiosInstance.get(`/api/v1/query/latest-posture`),
@@ -93,9 +132,9 @@ export default function DashboardPage() {
               data: transRes.data.map(p => p.value),
               backgroundColor: transRes.data.map(p => postureColors[p.value]),
               borderColor: transRes.data.map(p => postureColors[p.value]),
-              stepped: true, // Clean stepped lines
-              pointRadius: 0, // Hides 1000+ individual dots
-              pointHitRadius: 10, // Allows hovering even if dots are invisible
+              stepped: true,
+              pointRadius: 0,
+              pointHitRadius: 10,
               borderWidth: 2,
             }]
           });
@@ -128,37 +167,23 @@ export default function DashboardPage() {
   const transitionChartOptions = {
     responsive: true, 
     maintainAspectRatio: false,
-    animation: false, // Disable animation for performance
+    animation: false,
     elements: {
-      line: {
-        tension: 0, // Straight lines between points (no curves)
-        borderWidth: 2
-      },
-      point: {
-        radius: 0 // Ensure points are hidden
-      }
+      line: { tension: 0, borderWidth: 2 },
+      point: { radius: 0 }
     },
     scales: {
       x: { 
         type: 'time', 
         time: { 
-          // Show seconds if range is very small (< 15 mins), else minutes
           unit: timeRange < 0.25 ? 'second' : (timeRange < 2 ? 'minute' : 'hour'),
-          displayFormats: { 
-             second: 'HH:mm:ss',
-             minute: 'HH:mm', 
-             hour: 'HH:mm' 
-          } 
+          displayFormats: { second: 'HH:mm:ss', minute: 'HH:mm', hour: 'HH:mm' } 
         },
         grid: { display: false }
       },
       y: { 
-        ticks: { 
-          stepSize: 1, 
-          callback: (value) => postureMap[value] 
-        }, 
-        min: -0.5, 
-        max: 2.5 
+        ticks: { stepSize: 1, callback: (value) => postureMap[value] }, 
+        min: -0.5, max: 2.5 
       }
     },
     plugins: { legend: { display: false } }
@@ -197,8 +222,21 @@ export default function DashboardPage() {
       <Box component="main" sx={{ flexGrow: 1, p: { xs: 2, md: 4 }, width: '100%' }}>
          {errorMsg && ( <Alert severity="error" sx={{ mb: 2 }}> {errorMsg} </Alert> )}
 
-        {/* --- Time Range Selector --- */}
-        <Box sx={{ mb: 2, display: 'flex', justifyContent: 'flex-end' }}>
+        {/* --- Control Bar: Report Button & Time Selector --- */}
+        <Box sx={{ mb: 2, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 2 }}>
+          
+          {/* NEW BUTTON ADDED HERE */}
+          <Button 
+            variant="contained" 
+            color="secondary" // Matches your theme contrast
+            startIcon={generatingReport ? <CircularProgress size={20} color="inherit" /> : <DownloadIcon />}
+            onClick={handleGenerateReport}
+            disabled={generatingReport}
+            sx={{ height: 40 }} // Align height with the input selector
+          >
+            {generatingReport ? 'Generating...' : 'Clinical Report'}
+          </Button>
+
           <FormControl sx={{ minWidth: 200 }} size="small">
             <InputLabel>Time Range</InputLabel>
             <Select 
