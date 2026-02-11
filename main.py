@@ -214,7 +214,7 @@ class GuardianSenseReport(FPDF):
             ("Laying", stats['laying_hours'], 75, 192, 192, 21)      # Teal (Inner)
         ]
 
-        self.set_line_cap('round')
+        #self.set_line_cap('round')
         for label, hours, r, g, b, radius in rings:
             # 1. Calculate Angle (Max 24 hours = 360 degrees)
             # If hours > 24, cap at 360
