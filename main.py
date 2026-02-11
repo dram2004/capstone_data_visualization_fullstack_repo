@@ -3,6 +3,7 @@ import os
 import datetime
 import time
 import json 
+import math 
 from fastapi import FastAPI, HTTPException, Depends, Security, status, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 from dotenv import load_dotenv
@@ -194,13 +195,15 @@ class GuardianSenseReport(FPDF):
         self.ln(10)
     
     def draw_activity_rings(self, stats):
-        # 1. Position Title Higher
+        import math # Ensure this is imported
+        
+        # 1. Position Title
         self.set_y(115) 
         self.set_font('Arial', 'B', 14)
         self.cell(0, 10, '24-Hour Activity Rings', 0, 1, 'C')
         
-        # 2. Push Rings Down (Avoid overlap with title)
-        cx, cy = 105, 170  # Moved CY down from 160 to 170
+        # 2. Position Rings
+        cx, cy = 105, 170
         
         rings = [
             ("Standing", stats['active_hours'], 255, 206, 86, 35),
@@ -208,25 +211,56 @@ class GuardianSenseReport(FPDF):
             ("Laying", stats['laying_hours'], 75, 192, 192, 21)
         ]
         
-        # Draw Rings (Same Logic)
         for label, hours, r, g, b, radius in rings:
-            angle = (hours / 24.0) * 360
-            if angle > 360: angle = 360
-            
-            # Background
+            # A. Draw Background Track (Gray)
             self.set_draw_color(230, 230, 230)
             self.set_line_width(5)
             self.ellipse(cx - radius, cy - radius, radius * 2, radius * 2, style='D')
             
-            # Progress
-            if angle > 0:
+            # B. Draw Progress Arc (The "Nuclear" Way - Point by Point)
+            # Cap at 24 hours (360 degrees)
+            progress_fraction = min(hours / 24.0, 1.0)
+            
+            if progress_fraction > 0:
                 self.set_draw_color(r, g, b)
-                self.arc(cx - radius, cy - radius, radius * 2, radius * 2, -90, -90 + angle)
+                self.set_line_width(5)
                 
-        # Legend (Adjusted Y position)
-        self.set_xy(150, 150) # Moved down slightly
+                # We draw small line segments to form the curve
+                # Start at -90 degrees (Top center)
+                start_angle = -90
+                end_angle = -90 + (progress_fraction * 360)
+                
+                # Step size: 5 degrees for smoothness
+                step = 5 
+                
+                # Convert angles to radians for math.sin/cos
+                # Note: We iterate through the angles
+                current_angle = start_angle
+                
+                # Calculate starting point
+                x1 = cx + radius * math.cos(math.radians(current_angle))
+                y1 = cy + radius * math.sin(math.radians(current_angle))
+                
+                while current_angle < end_angle:
+                    next_angle = current_angle + step
+                    if next_angle > end_angle:
+                        next_angle = end_angle
+                        
+                    x2 = cx + radius * math.cos(math.radians(next_angle))
+                    y2 = cy + radius * math.sin(math.radians(next_angle))
+                    
+                    self.line(x1, y1, x2, y2)
+                    
+                    # Move forward
+                    x1, y1 = x2, y2
+                    current_angle = next_angle
+                    if current_angle >= end_angle:
+                        break
+
+        # Legend
+        self.set_xy(150, 150)
         self.set_font('Arial', '', 10)
-        self.set_text_color(0, 0, 0) # Ensure text is black
+        self.set_text_color(0, 0, 0)
         
         for label, hours, r, g, b, _ in rings:
             self.set_fill_color(r, g, b)
@@ -234,8 +268,7 @@ class GuardianSenseReport(FPDF):
             self.set_xy(156, self.get_y())
             self.cell(0, 8, f"{label}: {hours:.1f} hrs", 0, 1)
 
-        # 3. CRITICAL: Push Cursor Below Rings for the Table
-        # cy (170) + radius (35) + margin (20) = 225
+        # 3. Push Cursor Down
         self.set_y(225)
 
 # --- Helper Functions ---
