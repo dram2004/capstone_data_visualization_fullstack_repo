@@ -9,3 +9,5 @@ websockets>=10.0
 pydantic>=1.8.0 
 requests>=2.26.0 
 numpy>=1.21.0
+fpdf2==2.7.8
+pandas>=2.0.0

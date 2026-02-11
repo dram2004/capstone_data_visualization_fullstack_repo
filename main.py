@@ -23,6 +23,11 @@ import random
 # import firebase credentials helper
 from firebase_setup import get_firebase_credentials
 
+# imports for report generation
+from fpdf import FPDF
+from fastapi.responses import StreamingResponse
+from io import BytesIO
+
 # import trigger_vapi_call from call_agent.py
 try:
     from call_agent import trigger_vapi_call
@@ -132,6 +137,62 @@ class ConnectionManager:
 
 manager = ConnectionManager() 
 
+# --- Class for PDF Generation ---
+class GuardianSenseReport(FPDF):
+    def header(self):
+        self.set_font('Arial', 'B', 15)
+        self.cell(0, 10, 'GuardianSense AI: Clinical Mobility Report', 0, 1, 'C')
+        self.set_font('Arial', 'I', 10)
+        self.cell(0, 10, f'Generated: {datetime.datetime.now().strftime("%Y-%m-%d %H:%M")}', 0, 1, 'C')
+        self.ln(10)
+
+    def footer(self):
+        self.set_y(-15)
+        self.set_font('Arial', 'I', 8)
+        self.cell(0, 10, f'Page {self.page_no()}', 0, 0, 'C')
+
+    def add_score_card(self, score):
+        self.set_font('Arial', 'B', 12)
+        self.cell(0, 10, 'Fall Risk Score (0-100)', 0, 1)
+        
+        # Color Logic: Green (>80), Orange (60-80), Red (<60)
+        if score >= 80:
+            self.set_text_color(0, 128, 0) 
+        elif score >= 60:
+            self.set_text_color(255, 165, 0) 
+        else:
+            self.set_text_color(255, 0, 0) 
+            
+        self.set_font('Arial', 'B', 40)
+        self.cell(0, 25, str(score), 0, 1, 'L')
+        self.set_text_color(0, 0, 0) # Reset to black
+        self.ln(5)
+
+    def add_stats_table(self, stats: dict):
+        self.set_font('Arial', 'B', 12)
+        self.cell(0, 10, 'Clinical Metrics (Last 24h)', 0, 1)
+        
+        self.set_fill_color(240, 240, 240)
+        self.set_font('Arial', 'B', 10)
+        
+        # Header
+        self.cell(95, 10, 'Metric', 1, 0, 'L', True)
+        self.cell(95, 10, 'Value', 1, 1, 'R', True)
+        
+        # Rows
+        self.set_font('Arial', '', 10)
+        metrics = [
+            ("Sit-to-Stand Transitions", f"{stats['sts_transitions']} times"),
+            ("Active Duration (Standing)", f"{stats['active_hours']:.1f} hours"),
+            ("Restless Sleep Events", f"{stats['restless_events']} events"),
+            ("Detected Falls", f"{stats['fall_count']} events")
+        ]
+        
+        for name, value in metrics:
+            self.cell(95, 10, name, 1, 0, 'L')
+            self.cell(95, 10, value, 1, 1, 'R')
+        self.ln(10)
+
 # --- Helper Functions ---
 async def log_2_DB(measurement: str, tags: dict, fields: dict, timestamp: Optional[str] = None):
     if not client: return
@@ -176,6 +237,111 @@ def get_flux_duration(hours: float) -> str:
     minutes = int(hours * 60)
     if minutes < 1: minutes = 1
     return f"{minutes}m"
+
+def calculate_fall_risk(fall_count, restless_events, active_hours, sts_transitions):
+    """
+    Enhanced Fall Risk Score including Sit-to-Stand (STS) transitions.
+
+    Score starts at 100 and gets docked for each metric detected
+    """
+    score = 100
+    
+    # 1. Fall Penalties (Immediate Danger)
+    score -= (fall_count * 25) # Increased weight for falls
+    
+    # 2. Sleep/Restlessness Penalties
+    if restless_events > 3:
+        score -= 5
+        
+    # 3. Mobility/Sedentary Penalties
+    if active_hours < 1.0:
+        score -= 10
+        
+    # 4. New: Sit-to-Stand Penalty (Functional Strength)
+    # If a person stands up fewer than 5 times a day, they are likely immobile.
+    if sts_transitions < 5:
+        score -= 15
+    elif sts_transitions < 10:
+        score -= 5
+        
+    return max(0, min(100, score))
+
+def process_clinical_data(user_id: str, days: int = 1):
+    """
+    Fetches raw posture data and calculates clinical metrics.
+    """
+    range_str = f"{days}d"
+    
+    # Query 1: Posture Data for STS and Activity
+    posture_query = f'''
+    from(bucket: "{influx_bucket}")
+      |> range(start: -{range_str})
+      |> filter(fn: (r) => r["_measurement"] == "posture")
+      |> filter(fn: (r) => r["user_id"] == "{user_id}")
+      |> sort(columns: ["_time"])
+    '''
+    
+    # Query 2: Fall Events
+    fall_query = f'''
+    from(bucket: "{influx_bucket}")
+      |> range(start: -{range_str})
+      |> filter(fn: (r) => r["_measurement"] == "fall_event")
+      |> filter(fn: (r) => r["user_id"] == "{user_id}")
+      |> count()
+    '''
+
+    stats = {
+        "fall_count": 0,
+        "restless_events": 0,
+        "active_hours": 0.0,
+        "sts_transitions": 0
+    }
+
+    try:
+        # Process Falls
+        fall_result = query_api.query(org=influx_org, query=fall_query)
+        if fall_result:
+            for table in fall_result:
+                for r in table.records:
+                    stats["fall_count"] += r.get_value()
+
+        # Process Posture
+        posture_result = query_api.query(org=influx_org, query=posture_query)
+        points = [{"time": r.get_time(), "value": int(r.get_value())} for table in posture_result for r in table.records]
+
+        if not points:
+            return stats
+
+        # Iterate through points to find transitions
+        total_standing_seconds = 0
+        
+        for i in range(1, len(points)):
+            prev = points[i-1]
+            curr = points[i]
+            
+            # 1. Sit-to-Stand (STS): Transition from 1 (Sit) to 2 (Stand)
+            if prev['value'] == 1 and curr['value'] == 2:
+                stats["sts_transitions"] += 1
+            
+            # 2. Restlessness: Laying (0) -> Active (1 or 2) during night (10PM - 7AM)
+            # Note: Influx returns UTC. Adjust if needed. Assuming local time logic for simplicity here.
+            hour = curr['time'].hour 
+            if (hour >= 22 or hour < 7) and prev['value'] == 0 and curr['value'] > 0:
+                stats["restless_events"] += 1
+
+            # 3. Active Time Accumulation (if current state is Standing)
+            if curr['value'] == 2:
+                duration = (curr['time'] - prev['time']).total_seconds()
+                # Cap duration to avoid outliers if sensor disconnects
+                if duration < 3600: 
+                    total_standing_seconds += duration
+
+        stats["active_hours"] = total_standing_seconds / 3600.0
+
+    except Exception as e:
+        print(f"Data Processing Error: {e}")
+    
+    return stats
 
 # --- API Endpoints ---
 @backend_app.get("/")
@@ -277,6 +443,7 @@ async def trigger_ml_alert(alert: MLEmergencyAlert, is_authenticated: bool = Dep
 
 # --- QUERY ENDPOINTS ---
 
+# posture transition chart endpoint
 @backend_app.get("/api/v1/query/posture-transitions", response_model=List[TimeDataPoint])
 async def get_posture_transitions(hours: float = 24.0, user_data: Dict[str, Any] = Depends(get_current_user)):
     user_id = user_data.get("uid")
@@ -305,6 +472,7 @@ async def get_posture_transitions(hours: float = 24.0, user_data: Dict[str, Any]
         print(f"Error querying transitions: {e}")
         raise HTTPException(status_code=500, detail="Error fetching data")
 
+# endpoint to get the last posture added to DB
 @backend_app.get("/api/v1/query/latest-posture", response_model=Optional[TimeDataPoint])
 async def get_latest_posture(user_data: Dict[str, Any] = Depends(get_current_user)):
     user_id = user_data.get("uid")
@@ -326,6 +494,7 @@ async def get_latest_posture(user_data: Dict[str, Any] = Depends(get_current_use
         print(f"Latest Posture Error: {e}")
         raise HTTPException(status_code=500, detail="Error fetching latest posture")
 
+# posture percentages endpoint
 @backend_app.get("/api/v1/query/posture-percentage", response_model=List[PosturePercentage])
 async def get_posture_percentage(hours: float = 24.0, user_data: Dict[str, Any] = Depends(get_current_user)):
     user_id = user_data.get("uid")
@@ -383,6 +552,7 @@ async def get_posture_percentage(hours: float = 24.0, user_data: Dict[str, Any] 
             {"posture": "Standing", "percentage": 0}
         ]
 
+# fall log endpoint
 @backend_app.get("/api/v1/query/fall-log", response_model=List[FallEvent])
 async def get_fall_log(hours: float = 24.0, user_data: Dict[str, Any] = Depends(get_current_user)):
     user_id = user_data.get("uid")
@@ -412,6 +582,7 @@ async def get_fall_log(hours: float = 24.0, user_data: Dict[str, Any] = Depends(
         print(f"Fall Log Error: {e}")
         raise HTTPException(status_code=500, detail="Error fetching logs")
 
+# activity statistics endpoint --> longest time in each posture
 @backend_app.get("/api/v1/query/activity-stats", response_model=List[ActivityStat])
 async def get_activity_stats(hours: float = 24.0, user_data: Dict[str, Any] = Depends(get_current_user)):
     user_id = user_data.get("uid")
@@ -473,3 +644,40 @@ async def get_activity_stats(hours: float = 24.0, user_data: Dict[str, Any] = De
     except Exception as e:
         print(f"Stats Error: {e}")
         return [{"description": "Error", "value": "Check Logs"}]
+
+# health report generation endpoint
+@backend_app.get("/api/v1/report/generate")
+async def generate_clinical_report(user_data: Dict[str, Any] = Depends(get_current_user)):
+    user_id = user_data.get("uid")
+    
+    # 1. Fetch Data
+    stats = process_clinical_data(user_id, days=1)
+    
+    # 2. Calculate Score (Using your existing function)
+    risk_score = calculate_fall_risk(
+        fall_count=stats["fall_count"],
+        restless_events=stats["restless_events"],
+        active_hours=stats["active_hours"],
+        sts_transitions=stats["sts_transitions"]
+    )
+    
+    # 3. Generate PDF
+    pdf = GuardianSenseReport()
+    pdf.add_page()
+    pdf.add_score_card(risk_score)
+    pdf.add_stats_table(stats)
+    
+    # 4. Return as Stream
+    # We write to a bytes buffer instead of disk to keep Cloud Run stateless
+    pdf_buffer = BytesIO()
+    pdf_output = pdf.output(dest='S').encode('latin-1') # fpdf returns string, encode to bytes
+    pdf_buffer.write(pdf_output)
+    pdf_buffer.seek(0)
+    
+    filename = f"GuardianSense_Report_{user_id}_{int(time.time())}.pdf"
+    
+    return StreamingResponse(
+        pdf_buffer, 
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename={filename}"}
+    )
