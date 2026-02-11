@@ -47,7 +47,7 @@ backend_app.add_middleware(
 influx_url = os.getenv("INFLUXDB_URL")
 influx_token = os.getenv("INFLUXDB_TOKEN")
 influx_org = "dev team"
-influx_bucket = "patient_datav3"
+influx_bucket = "S26_patient_data_v1"
 
 try:
     client = InfluxDBClient(url=influx_url, token=influx_token, org=influx_org)
