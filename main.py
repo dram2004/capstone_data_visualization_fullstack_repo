@@ -47,13 +47,14 @@ backend_app.add_middleware(
 influx_url = os.getenv("INFLUXDB_URL")
 influx_token = os.getenv("INFLUXDB_TOKEN")
 influx_org = "dev team"
+# UPDATED BUCKET NAME
 influx_bucket = "S26_patient_data_v1"
 
 try:
     client = InfluxDBClient(url=influx_url, token=influx_token, org=influx_org)
     write_api = client.write_api(write_options=SYNCHRONOUS)
     query_api = client.query_api()
-    print("Successfully connected to InfluxDB.")
+    print(f"Successfully connected to InfluxDB. Target Bucket: {influx_bucket}")
 except Exception as e:
     print(f"Error connecting to InfluxDB: {e}")
     client = None
@@ -280,20 +281,18 @@ async def trigger_ml_alert(alert: MLEmergencyAlert, is_authenticated: bool = Dep
 async def get_posture_transitions(hours: float = 24.0, user_data: Dict[str, Any] = Depends(get_current_user)):
     user_id = user_data.get("uid")
     
-    # Dynamic windowing
     if hours <= 0.2:   window_period = "10s"
     elif hours <= 1.0: window_period = "1m"
     else:              window_period = "5m"
 
     range_str = get_flux_duration(hours)
     
-    # CLEAN QUERY: No casting, just aggregation. Relies on data being numeric.
+    # RAW INTEGER QUERY: No strings, no casting. Matches your CSV exactly.
     flux_query = f'''
     from(bucket: "{influx_bucket}")
       |> range(start: -{range_str})
       |> filter(fn: (r) => r["_measurement"] == "posture")
       |> filter(fn: (r) => r["user_id"] == "{user_id}")
-      |> filter(fn: (r) => r._value >= 0)
       |> aggregateWindow(every: {window_period}, fn: last, createEmpty: false)
       |> sort(columns: ["_time"])
     '''
@@ -319,7 +318,8 @@ async def get_latest_posture(user_data: Dict[str, Any] = Depends(get_current_use
         result = query_api.query(org=influx_org, query=flux_query)
         if result and len(result) > 0 and len(result[0].records) > 0:
             r = result[0].records[0]
-            return {"time": r.get_time(), "value": r.get_value()}
+            val = r.get_value() # Should be int 0, 1, 2
+            return {"time": r.get_time(), "value": val}
         return None 
     except Exception as e:
         print(f"Latest Posture Error: {e}")
@@ -330,13 +330,13 @@ async def get_posture_percentage(hours: float = 24.0, user_data: Dict[str, Any] 
     user_id = user_data.get("uid")
     range_str = get_flux_duration(hours)
     
-    # CLEAN QUERY: No casting. Just count integer values.
+    # RAW INTEGER COUNT: Group by integer value, count occurrences.
+    # Safe against schema errors because we don't calculate duration in Flux.
     flux_query = f'''
     from(bucket: "{influx_bucket}")
       |> range(start: -{range_str})
       |> filter(fn: (r) => r["_measurement"] == "posture")
       |> filter(fn: (r) => r["user_id"] == "{user_id}")
-      |> filter(fn: (r) => r._value >= 0)
       |> group(columns: ["_value"])
       |> count()
       |> group()
@@ -349,12 +349,10 @@ async def get_posture_percentage(hours: float = 24.0, user_data: Dict[str, Any] 
         
         for table in result:
             for r in table.records:
-                val = r.values.get("_value")
-                count = r.values.get("_value_1") or r.get_value() 
-                # Ensure val is treated as int, matching CSV
-                try: val = int(val)
-                except: continue
-
+                val = r.values.get("_value") # Expected: 0, 1, 2
+                count = r.values.get("_value_1") or r.get_value()
+                
+                # Check if val is one of our known integer types
                 if val in counts:
                     counts[val] = count
                     total += count
@@ -414,7 +412,6 @@ async def get_activity_stats(hours: float = 24.0, user_data: Dict[str, Any] = De
     user_id = user_data.get("uid")
     range_str = get_flux_duration(hours)
 
-    # CLEAN QUERY: No casting.
     flux_query = f'''
     from(bucket: "{influx_bucket}")
       |> range(start: -{range_str})
@@ -440,15 +437,9 @@ async def get_activity_stats(hours: float = 24.0, user_data: Dict[str, Any] = De
         current_posture = points[0]['value']
         start_time = points[0]['time']
         
-        # Ensure initial value is int
-        try: current_posture = int(current_posture)
-        except: current_posture = 0
-
         for i in range(1, len(points)):
             p = points[i]
-            try: val = int(p['value'])
-            except: val = 0
-            
+            val = p['value']
             if val != current_posture:
                 duration = (p['time'] - start_time).total_seconds()
                 if duration > max_durations.get(current_posture, 0):
