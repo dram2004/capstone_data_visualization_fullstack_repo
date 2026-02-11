@@ -670,7 +670,8 @@ async def generate_clinical_report(user_data: Dict[str, Any] = Depends(get_curre
     # 4. Return as Stream
     # We write to a bytes buffer instead of disk to keep Cloud Run stateless
     pdf_buffer = BytesIO()
-    pdf_output = pdf.output(dest='S').encode('latin-1') # fpdf returns string, encode to bytes
+    # fpdf2 returns a bytearray directly, so we just take it as is
+    pdf_output = pdf.output()
     pdf_buffer.write(pdf_output)
     pdf_buffer.seek(0)
     
