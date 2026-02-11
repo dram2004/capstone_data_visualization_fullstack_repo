@@ -169,6 +169,6 @@ if __name__ == "__main__":
 
     # Send it
     send_data_to_server(posture_data, f"{FASTAPI_URL}/api/v1/ml/data", "posture")
-    send_data_to_server(fall_data, f"{FASTAPI_URL}/api/v1/ml/emergency", "fall")
+    #send_data_to_server(fall_data, f"{FASTAPI_URL}/api/v1/ml/emergency", "fall")
     
     print("Data generation complete.")
