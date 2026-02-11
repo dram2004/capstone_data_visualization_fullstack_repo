@@ -192,6 +192,66 @@ class GuardianSenseReport(FPDF):
             self.cell(95, 10, name, 1, 0, 'L')
             self.cell(95, 10, value, 1, 1, 'R')
         self.ln(10)
+    
+    def draw_activity_rings(self, stats):
+        #self.add_page() # Start the visual deep-dive on a new page? Or keep on same.
+        # actually, let's keep it on the main page for impact if space allows, 
+        # but standard report structure usually puts big viz on page 2. 
+        # Let's put it on Page 1 below the score for maximum "Apple" vibes.
+        
+        self.set_y(120) # Move down below the score card
+        self.set_font('Arial', 'B', 14)
+        self.cell(0, 10, '24-Hour Activity Rings', 0, 1, 'C')
+        
+        # Center of the rings
+        cx, cy = 105, 160 
+        
+        # Configuration for 3 rings
+        # (Label, Hours, Color_R, Color_G, Color_B, Radius)
+        rings = [
+            ("Standing", stats['active_hours'], 255, 206, 86, 35),   # Yellow/Orange (Outer)
+            ("Sitting", stats['sitting_hours'], 54, 162, 235, 28),   # Blue (Middle)
+            ("Laying", stats['laying_hours'], 75, 192, 192, 21)      # Teal (Inner)
+        ]
+
+        self.set_line_cap('round')
+        for label, hours, r, g, b, radius in rings:
+            # 1. Calculate Angle (Max 24 hours = 360 degrees)
+            # If hours > 24, cap at 360
+            angle = (hours / 24.0) * 360
+            if angle > 360: angle = 360
+            
+            # 2. Draw Background Track (Faint Gray)
+            self.set_draw_color(230, 230, 230)
+            self.set_line_width(5)
+            # FPDF arc: x, y, w, h, start_angle, end_angle
+            # Note: FPDF arc takes top-left corner and width/height, not center/radius
+            self.ellipse(cx - radius, cy - radius, radius * 2, radius * 2, style='D')
+            
+            # 3. Draw Progress Arc (Colored)
+            if angle > 0:
+                self.set_draw_color(r, g, b)
+                # FPDF2 arc angles: 0 is right (3 o'clock), clockwise
+                # We want to start at top (12 o'clock) which is 90 degrees in math, 
+                # but FPDF is 0 at right. So -90 is top.
+                # Actually FPDF2 standard: 0 is 3 o'clock, clockwise positive.
+                # So Top is 270 (-90).
+                
+                # Draw the arc
+                # x, y, w, h, start, end
+                # We start at -90 (Top) and go to -90 + angle
+                self.arc(cx - radius, cy - radius, radius * 2, radius * 2, -90, -90 + angle)
+                
+        # Legend
+        self.set_xy(150, 140)
+        self.set_font('Arial', '', 10)
+        for label, hours, r, g, b, _ in rings:
+            self.set_fill_color(r, g, b)
+            self.rect(150, self.get_y() + 2, 4, 4, 'F')
+            self.set_xy(156, self.get_y())
+            self.cell(0, 8, f"{label}: {hours:.1f} hrs", 0, 1)
+
+        self.ln(20) # Spacing after chart
 
 # --- Helper Functions ---
 async def log_2_DB(measurement: str, tags: dict, fields: dict, timestamp: Optional[str] = None):
@@ -268,11 +328,11 @@ def calculate_fall_risk(fall_count, restless_events, active_hours, sts_transitio
 
 def process_clinical_data(user_id: str, days: int = 1):
     """
-    Fetches raw posture data and calculates clinical metrics.
+    Fetches raw posture data and calculates clinical metrics + durations.
     """
     range_str = f"{days}d"
     
-    # Query 1: Posture Data for STS and Activity
+    # Query 1: Posture Data
     posture_query = f'''
     from(bucket: "{influx_bucket}")
       |> range(start: -{range_str})
@@ -294,6 +354,8 @@ def process_clinical_data(user_id: str, days: int = 1):
         "fall_count": 0,
         "restless_events": 0,
         "active_hours": 0.0,
+        "sitting_hours": 0.0, # NEW
+        "laying_hours": 0.0,  # NEW
         "sts_transitions": 0
     }
 
@@ -312,36 +374,42 @@ def process_clinical_data(user_id: str, days: int = 1):
         if not points:
             return stats
 
-        # Iterate through points to find transitions
-        total_standing_seconds = 0
-        
+        # Iterate through points
         for i in range(1, len(points)):
             prev = points[i-1]
             curr = points[i]
             
-            # 1. Sit-to-Stand (STS): Transition from 1 (Sit) to 2 (Stand)
+            # 1. Sit-to-Stand
             if prev['value'] == 1 and curr['value'] == 2:
                 stats["sts_transitions"] += 1
             
-            # 2. Restlessness: Laying (0) -> Active (1 or 2) during night (10PM - 7AM)
-            # Note: Influx returns UTC. Adjust if needed. Assuming local time logic for simplicity here.
+            # 2. Restlessness (Nighttime Laying -> Active)
             hour = curr['time'].hour 
             if (hour >= 22 or hour < 7) and prev['value'] == 0 and curr['value'] > 0:
                 stats["restless_events"] += 1
 
-            # 3. Active Time Accumulation (if current state is Standing)
-            if curr['value'] == 2:
-                duration = (curr['time'] - prev['time']).total_seconds()
-                # Cap duration to avoid outliers if sensor disconnects
-                if duration < 3600: 
-                    total_standing_seconds += duration
+            # 3. Duration Accumulation
+            # We calculate how long the PREVIOUS state lasted until this new point
+            duration = (curr['time'] - prev['time']).total_seconds()
+            if duration < 3600: # Ignore massive gaps (sensor offline)
+                state = prev['value']
+                if state == 2: # Standing
+                    stats["active_hours"] += duration
+                elif state == 1: # Sitting
+                    stats["sitting_hours"] += duration
+                elif state == 0: # Laying
+                    stats["laying_hours"] += duration
 
-        stats["active_hours"] = total_standing_seconds / 3600.0
+        # Convert seconds to hours
+        stats["active_hours"] /= 3600.0
+        stats["sitting_hours"] /= 3600.0
+        stats["laying_hours"] /= 3600.0
 
     except Exception as e:
         print(f"Data Processing Error: {e}")
     
     return stats
+    
 
 # --- API Endpoints ---
 @backend_app.get("/")
@@ -664,7 +732,14 @@ async def generate_clinical_report(user_data: Dict[str, Any] = Depends(get_curre
     # 3. Generate PDF
     pdf = GuardianSenseReport()
     pdf.add_page()
+    
+    # A. Draw Score (Top)
     pdf.add_score_card(risk_score)
+    
+    # B. Draw Rings (Middle - Fixed at Y=120)
+    pdf.draw_activity_rings(stats)
+    
+    # C. Draw Table (Bottom - Flows after rings)
     pdf.add_stats_table(stats)
     
     # 4. Return as Stream
