@@ -93,8 +93,8 @@ export default function DashboardPage() {
               data: transRes.data.map(p => p.value),
               backgroundColor: transRes.data.map(p => postureColors[p.value]),
               borderColor: transRes.data.map(p => postureColors[p.value]),
-              stepped: true, // Makes lines look like logical steps
-              pointRadius: 0, // Hides the 1000+ individual dots
+              stepped: true, // Clean stepped lines
+              pointRadius: 0, // Hides 1000+ individual dots
               pointHitRadius: 10, // Allows hovering even if dots are invisible
               borderWidth: 2,
             }]
