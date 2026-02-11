@@ -194,64 +194,49 @@ class GuardianSenseReport(FPDF):
         self.ln(10)
     
     def draw_activity_rings(self, stats):
-        #self.add_page() # Start the visual deep-dive on a new page? Or keep on same.
-        # actually, let's keep it on the main page for impact if space allows, 
-        # but standard report structure usually puts big viz on page 2. 
-        # Let's put it on Page 1 below the score for maximum "Apple" vibes.
-        
-        self.set_y(120) # Move down below the score card
+        # 1. Position Title Higher
+        self.set_y(115) 
         self.set_font('Arial', 'B', 14)
         self.cell(0, 10, '24-Hour Activity Rings', 0, 1, 'C')
         
-        # Center of the rings
-        cx, cy = 105, 160 
+        # 2. Push Rings Down (Avoid overlap with title)
+        cx, cy = 105, 170  # Moved CY down from 160 to 170
         
-        # Configuration for 3 rings
-        # (Label, Hours, Color_R, Color_G, Color_B, Radius)
         rings = [
-            ("Standing", stats['active_hours'], 255, 206, 86, 35),   # Yellow/Orange (Outer)
-            ("Sitting", stats['sitting_hours'], 54, 162, 235, 28),   # Blue (Middle)
-            ("Laying", stats['laying_hours'], 75, 192, 192, 21)      # Teal (Inner)
+            ("Standing", stats['active_hours'], 255, 206, 86, 35),
+            ("Sitting", stats['sitting_hours'], 54, 162, 235, 28),
+            ("Laying", stats['laying_hours'], 75, 192, 192, 21)
         ]
-
-        #self.set_line_cap('round')
+        
+        # Draw Rings (Same Logic)
         for label, hours, r, g, b, radius in rings:
-            # 1. Calculate Angle (Max 24 hours = 360 degrees)
-            # If hours > 24, cap at 360
             angle = (hours / 24.0) * 360
             if angle > 360: angle = 360
             
-            # 2. Draw Background Track (Faint Gray)
+            # Background
             self.set_draw_color(230, 230, 230)
             self.set_line_width(5)
-            # FPDF arc: x, y, w, h, start_angle, end_angle
-            # Note: FPDF arc takes top-left corner and width/height, not center/radius
             self.ellipse(cx - radius, cy - radius, radius * 2, radius * 2, style='D')
             
-            # 3. Draw Progress Arc (Colored)
+            # Progress
             if angle > 0:
                 self.set_draw_color(r, g, b)
-                # FPDF2 arc angles: 0 is right (3 o'clock), clockwise
-                # We want to start at top (12 o'clock) which is 90 degrees in math, 
-                # but FPDF is 0 at right. So -90 is top.
-                # Actually FPDF2 standard: 0 is 3 o'clock, clockwise positive.
-                # So Top is 270 (-90).
-                
-                # Draw the arc
-                # x, y, w, h, start, end
-                # We start at -90 (Top) and go to -90 + angle
                 self.arc(cx - radius, cy - radius, radius * 2, radius * 2, -90, -90 + angle)
                 
-        # Legend
-        self.set_xy(150, 140)
+        # Legend (Adjusted Y position)
+        self.set_xy(150, 150) # Moved down slightly
         self.set_font('Arial', '', 10)
+        self.set_text_color(0, 0, 0) # Ensure text is black
+        
         for label, hours, r, g, b, _ in rings:
             self.set_fill_color(r, g, b)
             self.rect(150, self.get_y() + 2, 4, 4, 'F')
             self.set_xy(156, self.get_y())
             self.cell(0, 8, f"{label}: {hours:.1f} hrs", 0, 1)
 
-        self.ln(20) # Spacing after chart
+        # 3. CRITICAL: Push Cursor Below Rings for the Table
+        # cy (170) + radius (35) + margin (20) = 225
+        self.set_y(225)
 
 # --- Helper Functions ---
 async def log_2_DB(measurement: str, tags: dict, fields: dict, timestamp: Optional[str] = None):
@@ -347,6 +332,7 @@ def process_clinical_data(user_id: str, days: int = 1):
       |> range(start: -{range_str})
       |> filter(fn: (r) => r["_measurement"] == "fall_event")
       |> filter(fn: (r) => r["user_id"] == "{user_id}")
+      |> filter(fn: (r) => r["_field"] == "location")  // <--- ADD THIS LINE
       |> count()
     '''
 
