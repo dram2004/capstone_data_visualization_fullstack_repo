@@ -47,7 +47,7 @@ backend_app.add_middleware(
 influx_url = os.getenv("INFLUXDB_URL")
 influx_token = os.getenv("INFLUXDB_TOKEN")
 influx_org = "dev team"
-influx_bucket = "S26_patient_data_v1"
+influx_bucket = "patient_datav3"
 
 try:
     client = InfluxDBClient(url=influx_url, token=influx_token, org=influx_org)
@@ -287,19 +287,12 @@ async def get_posture_transitions(hours: float = 24.0, user_data: Dict[str, Any]
 
     range_str = get_flux_duration(hours)
     
-    # SAFE MAP: Handles "0", "1", "2" AND "laying", "sitting", "standing"
+    # CLEAN QUERY: No casting, just aggregation. Relies on data being numeric.
     flux_query = f'''
     from(bucket: "{influx_bucket}")
       |> range(start: -{range_str})
       |> filter(fn: (r) => r["_measurement"] == "posture")
       |> filter(fn: (r) => r["user_id"] == "{user_id}")
-      |> map(fn: (r) => ({{
-          _time: r._time,
-          _value: if r._value == "0" or r._value == "laying" or r._value == "Laying" then 0
-                  else if r._value == "1" or r._value == "sitting" or r._value == "Sitting" then 1
-                  else if r._value == "2" or r._value == "standing" or r._value == "Standing" then 2
-                  else -1
-      }}))
       |> filter(fn: (r) => r._value >= 0)
       |> aggregateWindow(every: {window_period}, fn: last, createEmpty: false)
       |> sort(columns: ["_time"])
@@ -315,7 +308,6 @@ async def get_posture_transitions(hours: float = 24.0, user_data: Dict[str, Any]
 @backend_app.get("/api/v1/query/latest-posture", response_model=Optional[TimeDataPoint])
 async def get_latest_posture(user_data: Dict[str, Any] = Depends(get_current_user)):
     user_id = user_data.get("uid")
-    # No map needed for latest, we process in python
     flux_query = f'''
     from(bucket: "{influx_bucket}")
       |> range(start: -24h)
@@ -327,14 +319,7 @@ async def get_latest_posture(user_data: Dict[str, Any] = Depends(get_current_use
         result = query_api.query(org=influx_org, query=flux_query)
         if result and len(result) > 0 and len(result[0].records) > 0:
             r = result[0].records[0]
-            val_str = str(r.get_value()).lower()
-            # Python-side safety mapping
-            if val_str in ["0", "laying"]: val = 0
-            elif val_str in ["1", "sitting"]: val = 1
-            elif val_str in ["2", "standing"]: val = 2
-            else: val = 0
-            
-            return {"time": r.get_time(), "value": val}
+            return {"time": r.get_time(), "value": r.get_value()}
         return None 
     except Exception as e:
         print(f"Latest Posture Error: {e}")
@@ -345,19 +330,12 @@ async def get_posture_percentage(hours: float = 24.0, user_data: Dict[str, Any] 
     user_id = user_data.get("uid")
     range_str = get_flux_duration(hours)
     
-    # SAFE MAP: Handles mixed types before grouping
+    # CLEAN QUERY: No casting. Just count integer values.
     flux_query = f'''
     from(bucket: "{influx_bucket}")
       |> range(start: -{range_str})
       |> filter(fn: (r) => r["_measurement"] == "posture")
       |> filter(fn: (r) => r["user_id"] == "{user_id}")
-      |> map(fn: (r) => ({{
-          _time: r._time,
-          _value: if r._value == "0" or r._value == "laying" or r._value == "Laying" then 0
-                  else if r._value == "1" or r._value == "sitting" or r._value == "Sitting" then 1
-                  else if r._value == "2" or r._value == "standing" or r._value == "Standing" then 2
-                  else -1
-      }}))
       |> filter(fn: (r) => r._value >= 0)
       |> group(columns: ["_value"])
       |> count()
@@ -373,6 +351,10 @@ async def get_posture_percentage(hours: float = 24.0, user_data: Dict[str, Any] 
             for r in table.records:
                 val = r.values.get("_value")
                 count = r.values.get("_value_1") or r.get_value() 
+                # Ensure val is treated as int, matching CSV
+                try: val = int(val)
+                except: continue
+
                 if val in counts:
                     counts[val] = count
                     total += count
@@ -432,20 +414,12 @@ async def get_activity_stats(hours: float = 24.0, user_data: Dict[str, Any] = De
     user_id = user_data.get("uid")
     range_str = get_flux_duration(hours)
 
-    # Use same safe mapping as others
+    # CLEAN QUERY: No casting.
     flux_query = f'''
     from(bucket: "{influx_bucket}")
       |> range(start: -{range_str})
       |> filter(fn: (r) => r["_measurement"] == "posture")
       |> filter(fn: (r) => r["user_id"] == "{user_id}")
-      |> map(fn: (r) => ({{
-          _time: r._time,
-          _value: if r._value == "0" or r._value == "laying" or r._value == "Laying" then 0
-                  else if r._value == "1" or r._value == "sitting" or r._value == "Sitting" then 1
-                  else if r._value == "2" or r._value == "standing" or r._value == "Standing" then 2
-                  else -1
-      }}))
-      |> filter(fn: (r) => r._value >= 0)
       |> sort(columns: ["_time"])
     '''
     try:
@@ -466,9 +440,15 @@ async def get_activity_stats(hours: float = 24.0, user_data: Dict[str, Any] = De
         current_posture = points[0]['value']
         start_time = points[0]['time']
         
+        # Ensure initial value is int
+        try: current_posture = int(current_posture)
+        except: current_posture = 0
+
         for i in range(1, len(points)):
             p = points[i]
-            val = p['value']
+            try: val = int(p['value'])
+            except: val = 0
+            
             if val != current_posture:
                 duration = (p['time'] - start_time).total_seconds()
                 if duration > max_durations.get(current_posture, 0):
