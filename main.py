@@ -47,7 +47,7 @@ backend_app.add_middleware(
 influx_url = os.getenv("INFLUXDB_URL")
 influx_token = os.getenv("INFLUXDB_TOKEN")
 influx_org = "dev team"
-influx_bucket = "patient_datav3"
+influx_bucket = "S26_patient_data_v1"
 
 try:
     client = InfluxDBClient(url=influx_url, token=influx_token, org=influx_org)
@@ -282,23 +282,23 @@ async def trigger_ml_alert(alert: MLEmergencyAlert, is_authenticated: bool = Dep
 async def get_posture_transitions(hours: float = 24.0, user_data: Dict[str, Any] = Depends(get_current_user)):
     user_id = user_data.get("uid")
     
-    # Calculate window period dynamically based on range
-    if hours <= 0.17: # ~10 mins -> 10s windows
+    # Dynamic windowing to prevent "blocky" charts on short timeframes
+    if hours <= 0.2:   # < 12 mins
         window_period = "10s"
-    elif hours <= 0.5: # 30 mins -> 30s windows
-        window_period = "30s"
-    elif hours <= 3:
+    elif hours <= 1.0: # < 1 hour
         window_period = "1m"
     else:
         window_period = "5m"
 
+    # We use 'int(v: r._value)' to ensure InfluxDB treats stored strings as numbers
     range_str = get_flux_duration(hours)
-
+    
     flux_query = f'''
     from(bucket: "{influx_bucket}")
       |> range(start: -{range_str})
       |> filter(fn: (r) => r["_measurement"] == "posture")
       |> filter(fn: (r) => r["user_id"] == "{user_id}")
+      |> map(fn: (r) => ({{_time: r._time, _value: int(v: r._value)}})) 
       |> aggregateWindow(every: {window_period}, fn: last, createEmpty: false)
       |> sort(columns: ["_time"])
     '''
@@ -307,8 +307,8 @@ async def get_posture_transitions(hours: float = 24.0, user_data: Dict[str, Any]
         data = [{"time": r.get_time(), "value": r.get_value()} for table in result for r in table.records]
         return data
     except Exception as e:
-        print(f"Influx Error: {e}")
-        raise HTTPException(status_code=500, detail="Error fetching posture data")
+        print(f"Error querying transitions: {e}")
+        raise HTTPException(status_code=500, detail="Error fetching data")
 
 @backend_app.get("/api/v1/query/latest-posture", response_model=Optional[TimeDataPoint])
 async def get_latest_posture(user_data: Dict[str, Any] = Depends(get_current_user)):
@@ -336,45 +336,52 @@ async def get_posture_percentage(hours: float = 24.0, user_data: Dict[str, Any] 
     user_id = user_data.get("uid")
     range_str = get_flux_duration(hours)
     
-    # FIXED: Added int(v: r._value) casting
     flux_query = f'''
     import "contrib/tomhollingworth/events"
     
+    // 1. Get raw data and cast to int
     base = from(bucket: "{influx_bucket}")
       |> range(start: -{range_str})
       |> filter(fn: (r) => r["_measurement"] == "posture")
       |> filter(fn: (r) => r["user_id"] == "{user_id}")
+      |> map(fn: (r) => ({{_time: r._time, _value: int(v: r._value)}}))
       |> events.duration(unit: 1s, columnName: "duration")
 
-    totalDuration = base
-      |> sum(column: "duration")
-      |> findRecord(fn: (key) => true, idx: 0)
-
-    base
+    // 2. Sum durations by posture
+    by_posture = base
       |> group(columns: ["_value"])
       |> sum(column: "duration")
-      |> group()
+      |> group() // ungroup to get single table
+
+    // 3. Calculate Grand Total from the parts (Ensures 100% sum)
+    total = by_posture 
+      |> sum(column: "duration") 
+      |> findRecord(fn: (key) => true, idx: 0)
+
+    // 4. Calculate Percentage
+    by_posture
       |> map(fn: (r) => ({{
-            _value: r._value,
-            percentage: (float(v: r.duration) / float(v: totalDuration.duration)) * 100.0
-        }}))
-      |> map(fn: (r) => ({{
-            posture: if int(v: r._value) == 0 then "Laying"
-                     else if int(v: r._value) == 1 then "Sitting"
+            posture: if r._value == 0 then "Laying"
+                     else if r._value == 1 then "Sitting"
                      else "Standing",
-            percentage: r.percentage
+            percentage: if exists total.duration and total.duration > 0 
+                        then (float(v: r.duration) / float(v: total.duration)) * 100.0 
+                        else 0.0
         }}))
     '''
     try:
         result = query_api.query(org=influx_org, query=flux_query)
         data = [{"posture": r.values.get("posture"), "percentage": r.values.get("percentage")} for table in result for r in table.records]
         
+        # Fill missing values with 0.0 for UI safety
         present = {d["posture"] for d in data}
         for p in ["Laying", "Sitting", "Standing"]:
             if p not in present: data.append({"posture": p, "percentage": 0.0})
+            
         return data
     except Exception as e:
-        print(f"Percentage Query Error: {e}")
+        print(f"Error in percentage query: {e}")
+        # Return empty safe response
         return [
             {"posture": "Laying", "percentage": 0},
             {"posture": "Sitting", "percentage": 0},
