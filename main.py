@@ -287,12 +287,13 @@ async def get_posture_transitions(hours: float = 24.0, user_data: Dict[str, Any]
 
     range_str = get_flux_duration(hours)
     
-    # RAW INTEGER QUERY: No strings, no casting. Matches your CSV exactly.
+    # We treat data as numbers based on your CSV. No casting.
     flux_query = f'''
     from(bucket: "{influx_bucket}")
       |> range(start: -{range_str})
       |> filter(fn: (r) => r["_measurement"] == "posture")
       |> filter(fn: (r) => r["user_id"] == "{user_id}")
+      |> filter(fn: (r) => r._value >= 0)
       |> aggregateWindow(every: {window_period}, fn: last, createEmpty: false)
       |> sort(columns: ["_time"])
     '''
@@ -318,7 +319,7 @@ async def get_latest_posture(user_data: Dict[str, Any] = Depends(get_current_use
         result = query_api.query(org=influx_org, query=flux_query)
         if result and len(result) > 0 and len(result[0].records) > 0:
             r = result[0].records[0]
-            val = r.get_value() # Should be int 0, 1, 2
+            val = r.get_value() # CSV confirms this is integer 0, 1, 2
             return {"time": r.get_time(), "value": val}
         return None 
     except Exception as e:
@@ -330,14 +331,15 @@ async def get_posture_percentage(hours: float = 24.0, user_data: Dict[str, Any] 
     user_id = user_data.get("uid")
     range_str = get_flux_duration(hours)
     
-    # RAW INTEGER COUNT: Group by integer value, count occurrences.
-    # Safe against schema errors because we don't calculate duration in Flux.
+    # FIXED: Use duplicate() to safely group by value without losing data for aggregation
     flux_query = f'''
     from(bucket: "{influx_bucket}")
       |> range(start: -{range_str})
       |> filter(fn: (r) => r["_measurement"] == "posture")
       |> filter(fn: (r) => r["user_id"] == "{user_id}")
-      |> group(columns: ["_value"])
+      |> filter(fn: (r) => r._value >= 0)
+      |> duplicate(column: "_value", as: "posture_class")
+      |> group(columns: ["posture_class"])
       |> count()
       |> group()
     '''
@@ -349,10 +351,13 @@ async def get_posture_percentage(hours: float = 24.0, user_data: Dict[str, Any] 
         
         for table in result:
             for r in table.records:
-                val = r.values.get("_value") # Expected: 0, 1, 2
-                count = r.values.get("_value_1") or r.get_value()
+                # The grouped column is now "posture_class", the count is in "_value"
+                val = r.values.get("posture_class")
+                count = r.get_value() 
                 
-                # Check if val is one of our known integer types
+                try: val = int(val)
+                except: continue
+
                 if val in counts:
                     counts[val] = count
                     total += count
@@ -437,9 +442,15 @@ async def get_activity_stats(hours: float = 24.0, user_data: Dict[str, Any] = De
         current_posture = points[0]['value']
         start_time = points[0]['time']
         
+        # Ensure initial value is int
+        try: current_posture = int(current_posture)
+        except: current_posture = 0
+
         for i in range(1, len(points)):
             p = points[i]
-            val = p['value']
+            try: val = int(p['value'])
+            except: val = 0
+            
             if val != current_posture:
                 duration = (p['time'] - start_time).total_seconds()
                 if duration > max_durations.get(current_posture, 0):
