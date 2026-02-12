@@ -141,10 +141,11 @@ manager = ConnectionManager()
 # --- Class for PDF Generation ---
 class GuardianSenseReport(FPDF):
     def header(self):
-        self.set_font('Arial', 'B', 15)
+        self.set_font('Arial', 'B', 16)
         self.cell(0, 10, 'GuardianSense AI: Clinical Mobility Report', 0, 1, 'C')
         self.set_font('Arial', 'I', 10)
         self.cell(0, 10, f'Generated: {datetime.datetime.now().strftime("%Y-%m-%d %H:%M")}', 0, 1, 'C')
+        self.line(10, 30, 200, 30) # Horizontal line under header
         self.ln(10)
 
     def footer(self):
@@ -152,124 +153,152 @@ class GuardianSenseReport(FPDF):
         self.set_font('Arial', 'I', 8)
         self.cell(0, 10, f'Page {self.page_no()}', 0, 0, 'C')
 
-    def add_score_card(self, score):
-        self.set_font('Arial', 'B', 12)
-        self.cell(0, 10, 'Fall Risk Score (0-100)', 0, 1)
-        
-        # Color Logic: Green (>80), Orange (60-80), Red (<60)
-        if score >= 80:
-            self.set_text_color(0, 128, 0) 
-        elif score >= 60:
-            self.set_text_color(255, 165, 0) 
-        else:
-            self.set_text_color(255, 0, 0) 
-            
-        self.set_font('Arial', 'B', 40)
-        self.cell(0, 25, str(score), 0, 1, 'L')
-        self.set_text_color(0, 0, 0) # Reset to black
-        self.ln(5)
-
-    def add_stats_table(self, stats: dict):
-        self.set_font('Arial', 'B', 12)
-        self.cell(0, 10, 'Clinical Metrics (Last 24h)', 0, 1)
-        
-        self.set_fill_color(240, 240, 240)
-        self.set_font('Arial', 'B', 10)
-        
-        # Header
-        self.cell(95, 10, 'Metric', 1, 0, 'L', True)
-        self.cell(95, 10, 'Value', 1, 1, 'R', True)
-        
-        # Rows
-        self.set_font('Arial', '', 10)
-        metrics = [
-            ("Sit-to-Stand Transitions", f"{stats['sts_transitions']} times"),
-            ("Active Duration (Standing)", f"{stats['active_hours']:.1f} hours"),
-            ("Restless Sleep Events", f"{stats['restless_events']} events"),
-            ("Detected Falls", f"{stats['fall_count']} events")
-        ]
-        
-        for name, value in metrics:
-            self.cell(95, 10, name, 1, 0, 'L')
-            self.cell(95, 10, value, 1, 1, 'R')
-        self.ln(10)
-    
     def draw_activity_rings(self, stats):
-        import math # Ensure this is imported
+        import math 
         
-        # 1. Position Title
-        self.set_y(115) 
+        # Move to Top Section
+        self.set_y(40) 
         self.set_font('Arial', 'B', 14)
-        self.cell(0, 10, '24-Hour Activity Rings', 0, 1, 'C')
+        self.cell(0, 10, 'Daily Activity Goals', 0, 1, 'C')
         
-        # 2. Position Rings
-        cx, cy = 105, 170
+        # Center of the rings
+        cx, cy = 105, 95
         
+        # GOAL CONFIGURATION (Hours)
+        GOAL_STAND = 4.0
+        GOAL_SIT = 12.0
+        GOAL_LAY = 8.0
+
+        # Configuration: (Label, Actual, Goal, Color_R, Color_G, Color_B, Radius)
         rings = [
-            ("Standing", stats['active_hours'], 255, 206, 86, 35),
-            ("Sitting", stats['sitting_hours'], 54, 162, 235, 28),
-            ("Laying", stats['laying_hours'], 75, 192, 192, 21)
+            ("Standing", stats['active_hours'], GOAL_STAND, 255, 206, 86, 35),   # Yellow
+            ("Sitting", stats['sitting_hours'], GOAL_SIT, 54, 162, 235, 28),     # Blue
+            ("Laying", stats['laying_hours'], GOAL_LAY, 75, 192, 192, 21)        # Teal
         ]
         
-        for label, hours, r, g, b, radius in rings:
-            # A. Draw Background Track (Gray)
-            self.set_draw_color(230, 230, 230)
+        for label, hours, goal, r, g, b, radius in rings:
+            # A. Draw Background Track (Light Gray)
+            self.set_draw_color(240, 240, 240)
             self.set_line_width(5)
             self.ellipse(cx - radius, cy - radius, radius * 2, radius * 2, style='D')
             
-            # B. Draw Progress Arc (The "Nuclear" Way - Point by Point)
-            # Cap at 24 hours (360 degrees)
-            progress_fraction = min(hours / 24.0, 1.0)
+            # B. Draw Progress Arc (Goal Based)
+            # Full ring = Goal Met. Cap at 100% (360 degrees) for visual cleanliness
+            progress_fraction = min(hours / goal, 1.0)
             
             if progress_fraction > 0:
                 self.set_draw_color(r, g, b)
                 self.set_line_width(5)
                 
-                # We draw small line segments to form the curve
-                # Start at -90 degrees (Top center)
                 start_angle = -90
                 end_angle = -90 + (progress_fraction * 360)
-                
-                # Step size: 5 degrees for smoothness
                 step = 5 
                 
-                # Convert angles to radians for math.sin/cos
-                # Note: We iterate through the angles
                 current_angle = start_angle
-                
-                # Calculate starting point
                 x1 = cx + radius * math.cos(math.radians(current_angle))
                 y1 = cy + radius * math.sin(math.radians(current_angle))
                 
                 while current_angle < end_angle:
                     next_angle = current_angle + step
-                    if next_angle > end_angle:
-                        next_angle = end_angle
-                        
+                    if next_angle > end_angle: next_angle = end_angle
+                    
                     x2 = cx + radius * math.cos(math.radians(next_angle))
                     y2 = cy + radius * math.sin(math.radians(next_angle))
                     
                     self.line(x1, y1, x2, y2)
-                    
-                    # Move forward
                     x1, y1 = x2, y2
                     current_angle = next_angle
-                    if current_angle >= end_angle:
-                        break
+                    if current_angle >= end_angle: break
 
-        # Legend
-        self.set_xy(150, 150)
-        self.set_font('Arial', '', 10)
-        self.set_text_color(0, 0, 0)
+        # Legend (Positioned to the right of rings)
+        self.set_xy(150, 75)
+        self.set_font('Arial', '', 9)
+        self.set_text_color(0, 0, 0) # Reset text color
         
-        for label, hours, r, g, b, _ in rings:
+        for label, hours, goal, r, g, b, _ in rings:
             self.set_fill_color(r, g, b)
             self.rect(150, self.get_y() + 2, 4, 4, 'F')
             self.set_xy(156, self.get_y())
-            self.cell(0, 8, f"{label}: {hours:.1f} hrs", 0, 1)
+            # Show Actual / Goal
+            self.cell(0, 8, f"{label}: {hours:.1f} / {goal} hrs", 0, 1)
+            self.set_xy(150, self.get_y() + 2) # Spacer
 
-        # 3. Push Cursor Down
-        self.set_y(225)
+        # Push Cursor Down for next section
+        self.set_y(145) 
+
+    def add_stats_table(self, stats):
+        self.set_y(150) # Force vertical position
+        self.set_font('Arial', 'B', 14)
+        self.set_text_color(0, 0, 0)
+        self.cell(0, 10, 'Clinical Metrics (Last 24h)', 0, 1, 'L')
+        self.ln(2)
+        
+        # Table Header settings
+        self.set_fill_color(50, 50, 50) # Dark Gray Header
+        self.set_text_color(255, 255, 255) # White Text
+        self.set_font('Arial', 'B', 10)
+        self.set_line_width(0.2)
+        
+        # Draw Header
+        col_width = 95
+        height = 10
+        self.cell(col_width, height, 'Metric', 1, 0, 'C', True)
+        self.cell(col_width, height, 'Observed Value', 1, 1, 'C', True)
+        
+        # Table Body settings
+        self.set_font('Arial', '', 10)
+        self.set_text_color(0, 0, 0) # Back to Black
+        
+        metrics = [
+            ("Sit-to-Stand Transitions", f"{stats['sts_transitions']} transitions"),
+            ("Active Duration (Standing)", f"{stats['active_hours']:.1f} hours"),
+            ("Sedentary Duration (Sitting)", f"{stats['sitting_hours']:.1f} hours"),
+            ("Restless Sleep Events", f"{stats['restless_events']} events"),
+            ("Detected Falls", f"{stats['fall_count']} events")
+        ]
+        
+        # Zebra striping for readability
+        fill = False
+        self.set_fill_color(240, 240, 240) # Light Gray
+        
+        for name, value in metrics:
+            self.cell(col_width, height, f"  {name}", 1, 0, 'L', fill)
+            self.cell(col_width, height, value, 1, 1, 'C', fill)
+            fill = not fill # Toggle fill
+
+        self.ln(10)
+
+    def add_score_card(self, score):
+        # Move to Bottom
+        self.set_y(230)
+        self.set_font('Arial', 'B', 14)
+        self.cell(0, 10, 'Fall Risk Assessment', 0, 1, 'C')
+        
+        # Visual Box
+        self.set_xy(10, 240)
+        self.set_fill_color(250, 250, 250)
+        self.rect(10, 240, 190, 30, 'F')
+        
+        # Score Logic
+        self.set_xy(10, 245)
+        self.set_font('Arial', 'B', 12)
+        self.set_text_color(100, 100, 100)
+        self.cell(190, 10, 'OVERALL RISK SCORE (0-100)', 0, 1, 'C')
+        
+        # Color Logic
+        if score >= 80:
+            self.set_text_color(0, 150, 0) # Green
+            verdict = "LOW RISK"
+        elif score >= 60:
+            self.set_text_color(255, 140, 0) # Orange
+            verdict = "MODERATE RISK"
+        else:
+            self.set_text_color(220, 0, 0) # Red
+            verdict = "HIGH RISK"
+            
+        self.set_font('Arial', 'B', 24)
+        self.cell(190, 15, f"{score} - {verdict}", 0, 1, 'C')
+        self.set_text_color(0,0,0) # Reset
 
 # --- Helper Functions ---
 async def log_2_DB(measurement: str, tags: dict, fields: dict, timestamp: Optional[str] = None):
@@ -347,6 +376,7 @@ def calculate_fall_risk(fall_count, restless_events, active_hours, sts_transitio
 def process_clinical_data(user_id: str, days: int = 1):
     """
     Fetches raw posture data and calculates clinical metrics + durations.
+    Includes normalization to ensure total hours do not exceed 24.
     """
     range_str = f"{days}d"
     
@@ -358,9 +388,8 @@ def process_clinical_data(user_id: str, days: int = 1):
       |> filter(fn: (r) => r["user_id"] == "{user_id}")
       |> sort(columns: ["_time"], desc: false) 
     '''
-    # Note: explicitly set desc: false to guarantee ascending order
     
-    # Query 2: Fall Events (Filtered by location to count unique events)
+    # Query 2: Fall Events (Count unique locations)
     fall_query = f'''
     from(bucket: "{influx_bucket}")
       |> range(start: -{range_str})
@@ -371,12 +400,8 @@ def process_clinical_data(user_id: str, days: int = 1):
     '''
 
     stats = {
-        "fall_count": 0,
-        "restless_events": 0,
-        "active_hours": 0.0,
-        "sitting_hours": 0.0, 
-        "laying_hours": 0.0,  
-        "sts_transitions": 0
+        "fall_count": 0, "restless_events": 0, "sts_transitions": 0,
+        "active_hours": 0.0, "sitting_hours": 0.0, "laying_hours": 0.0
     }
 
     try:
@@ -391,42 +416,48 @@ def process_clinical_data(user_id: str, days: int = 1):
         posture_result = query_api.query(org=influx_org, query=posture_query)
         points = [{"time": r.get_time(), "value": int(r.get_value())} for table in posture_result for r in table.records]
 
-        if not points:
-            return stats
+        if points:
+            for i in range(1, len(points)):
+                prev = points[i-1]
+                curr = points[i]
+                
+                # 1. Sit-to-Stand
+                if prev['value'] == 1 and curr['value'] == 2:
+                    stats["sts_transitions"] += 1
+                
+                # 2. Restlessness
+                hour = curr['time'].hour 
+                if (hour >= 22 or hour < 7) and prev['value'] == 0 and curr['value'] > 0:
+                    stats["restless_events"] += 1
 
-        # Iterate through points
-        for i in range(1, len(points)):
-            prev = points[i-1]
-            curr = points[i]
-            
-            # 1. Sit-to-Stand
-            if prev['value'] == 1 and curr['value'] == 2:
-                stats["sts_transitions"] += 1
-            
-            # 2. Restlessness (Nighttime Laying -> Active)
-            # Adjust hour for timezone if needed, currently using UTC hour
-            hour = curr['time'].hour 
-            if (hour >= 22 or hour < 7) and prev['value'] == 0 and curr['value'] > 0:
-                stats["restless_events"] += 1
+                # 3. Duration Accumulation
+                duration = abs((curr['time'] - prev['time']).total_seconds())
+                
+                # Sanity: Ignore gaps > 4 hours
+                if duration < 14400: 
+                    state = prev['value']
+                    if state == 2: stats["active_hours"] += duration
+                    elif state == 1: stats["sitting_hours"] += duration
+                    elif state == 0: stats["laying_hours"] += duration
 
-            # 3. Duration Accumulation (The Fix)
-            # Use abs() to prevent negative time if sort fails
-            duration = abs((curr['time'] - prev['time']).total_seconds())
-            
-            # Sanity Check: If gap is > 4 hours, sensor was probably off. Ignore it.
-            if duration < 14400: 
-                state = prev['value']
-                if state == 2: 
-                    stats["active_hours"] += duration
-                elif state == 1: 
-                    stats["sitting_hours"] += duration
-                elif state == 0: 
-                    stats["laying_hours"] += duration
+            # Convert to hours
+            stats["active_hours"] /= 3600.0
+            stats["sitting_hours"] /= 3600.0
+            stats["laying_hours"] /= 3600.0
 
-        # Convert seconds to hours
-        stats["active_hours"] = round(stats["active_hours"] / 3600.0, 1)
-        stats["sitting_hours"] = round(stats["sitting_hours"] / 3600.0, 1)
-        stats["laying_hours"] = round(stats["laying_hours"] / 3600.0, 1)
+            # --- DATA NORMALIZATION FIX ---
+            # If total time > 24 hours (due to overlaps), scale everything down
+            total_time = stats["active_hours"] + stats["sitting_hours"] + stats["laying_hours"]
+            if total_time > 24.0:
+                scale_factor = 24.0 / total_time
+                stats["active_hours"] *= scale_factor
+                stats["sitting_hours"] *= scale_factor
+                stats["laying_hours"] *= scale_factor
+            
+            # Round for display
+            stats["active_hours"] = round(stats["active_hours"], 1)
+            stats["sitting_hours"] = round(stats["sitting_hours"], 1)
+            stats["laying_hours"] = round(stats["laying_hours"], 1)
 
     except Exception as e:
         print(f"Data Processing Error: {e}")
@@ -744,7 +775,7 @@ async def generate_clinical_report(user_data: Dict[str, Any] = Depends(get_curre
     # 1. Fetch Data
     stats = process_clinical_data(user_id, days=1)
     
-    # 2. Calculate Score (Using your existing function)
+    # 2. Calculate Score
     risk_score = calculate_fall_risk(
         fall_count=stats["fall_count"],
         restless_events=stats["restless_events"],
@@ -752,23 +783,21 @@ async def generate_clinical_report(user_data: Dict[str, Any] = Depends(get_curre
         sts_transitions=stats["sts_transitions"]
     )
     
-    # 3. Generate PDF
+    # 3. Generate PDF (NEW ORDER)
     pdf = GuardianSenseReport()
     pdf.add_page()
     
-    # A. Draw Score (Top)
-    pdf.add_score_card(risk_score)
-    
-    # B. Draw Rings (Middle - Fixed at Y=120)
+    # A. Rings (Top)
     pdf.draw_activity_rings(stats)
     
-    # C. Draw Table (Bottom - Flows after rings)
+    # B. Stats Table (Middle)
     pdf.add_stats_table(stats)
     
+    # C. Score (Bottom)
+    pdf.add_score_card(risk_score)
+    
     # 4. Return as Stream
-    # We write to a bytes buffer instead of disk to keep Cloud Run stateless
     pdf_buffer = BytesIO()
-    # fpdf2 returns a bytearray directly, so we just take it as is
     pdf_output = pdf.output()
     pdf_buffer.write(pdf_output)
     pdf_buffer.seek(0)
