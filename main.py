@@ -279,22 +279,20 @@ class GuardianSenseReport(FPDF):
         self.set_font('Arial', 'B', 14)
         self.cell(0, 10, 'Fall Risk Assessment', 0, 1, 'C')
         
-        # Visual Box
         self.set_xy(10, 240)
         self.set_fill_color(250, 250, 250)
         self.rect(10, 240, 190, 30, 'F')
         
-        # Score Logic
         self.set_xy(10, 245)
         self.set_font('Arial', 'B', 12)
         self.set_text_color(100, 100, 100)
         self.cell(190, 10, 'OVERALL RISK SCORE (0-100)', 0, 1, 'C')
         
-        # Color Logic
-        if score >= 80:
+        # --- FIXED LOGIC: Low Score = Safe, High Score = Danger ---
+        if score < 30:
             self.set_text_color(0, 150, 0) # Green
             verdict = "LOW RISK"
-        elif score >= 60:
+        elif score < 70:
             self.set_text_color(255, 140, 0) # Orange
             verdict = "MODERATE RISK"
         else:
@@ -303,7 +301,18 @@ class GuardianSenseReport(FPDF):
             
         self.set_font('Arial', 'B', 24)
         self.cell(190, 15, f"{score} - {verdict}", 0, 1, 'C')
-        self.set_text_color(0,0,0) # Reset
+        self.set_text_color(0,0,0) 
+
+    def add_ai_summary_page(self, summary):
+        # Create a new page dedicated to the AI summary
+        self.add_page()
+        self.set_font('Arial', 'B', 14)
+        self.cell(0, 10, 'AI Clinical Analysis', 0, 1, 'L')
+        self.ln(5)
+        
+        self.set_font('Arial', '', 11)
+        # Use multi_cell to wrap text nicely
+        self.multi_cell(0, 7, summary)
 
 # --- Helper Functions ---
 async def log_2_DB(measurement: str, tags: dict, fields: dict, timestamp: Optional[str] = None):
@@ -354,29 +363,29 @@ def calculate_fall_risk(fall_count, restless_events, active_hours, sts_transitio
     """
     Enhanced Fall Risk Score including Sit-to-Stand (STS) transitions.
 
-    Score starts at 100 and gets docked for each metric detected
+    Score starts at 0 and gets points added for each metric detected
     """
-    score = 100
+    score = 0
     
     # 1. Fall Penalties (Immediate Danger)
-    score -= (fall_count * 25) # Increased weight for falls
+    score += (fall_count * 25) # Increased weight for falls
     
     # 2. Sleep/Restlessness Penalties
     if restless_events > 3:
-        score -= 5
+        score += 5
         
     # 3. Mobility/Sedentary Penalties
     if active_hours < 1.0:
-        score -= 10
+        score += 10
         
     # 4. New: Sit-to-Stand Penalty (Functional Strength)
     # If a person stands up fewer than 5 times a day, they are likely immobile.
     if sts_transitions < 5:
-        score -= 15
+        score += 15
     elif sts_transitions < 10:
-        score -= 5
+        score += 5
         
-    return max(0, min(100, score))
+    return min(100, max(0, score))
 
 def process_clinical_data(user_id: str, days: int = 1):
     """
@@ -489,7 +498,7 @@ def generate_ai_summary(stats, risk_score):
     # prompt passing risk score, number of falls detected, sit-to-stand transitions, active standing time ,and restless sleep events
     prompt = f"""
     Act as a clinical geriatric assistant. Analyze these daily metrics for a fall-risk patient:
-    - Fall Risk Score: {risk_score}/100 (100 is healthy, 0 is critical)
+    - Fall Risk Score: {risk_score}/100 (0 is Healthy/Safe, 100 is Critical/High Risk)
     - Detected Falls: {stats['fall_count']}
     - Sit-to-Stand Transitions: {stats['sts_transitions']} (Target: >10)
     - Active (Standing) Time: {stats['active_hours']} hrs (Target: 4.0 hrs)
@@ -889,10 +898,8 @@ async def generate_clinical_report(user_data: Dict[str, Any] = Depends(get_curre
     pdf.add_stats_table(stats)
     # C. Score (Bottom)
     pdf.add_score_card(risk_score)
-    # D. add summary to PDF (at bottom)
-    pdf.set_y(265)
-    pdf.set_font('Arial', 'I', 10)
-    pdf.multi_cell(0, 5, f"AI Note: {ai_summary}", 0, 'C')
+    # D. add summary to PDF 
+    pdf.add_ai_summary_page(ai_summary)
 
     # Get PDF Bytes
     pdf_output = pdf.output() # bytearray
