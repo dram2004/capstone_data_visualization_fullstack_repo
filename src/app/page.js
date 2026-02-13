@@ -18,15 +18,14 @@ import 'chartjs-adapter-date-fns';
 // MUI
 import {
   AppBar, Toolbar, Typography, Box, Paper, Card,
-  CardContent, CircularProgress, Alert, Tabs, Tab, Button,
+  CardContent, CircularProgress, Alert, Tabs, Tab,
   Select, MenuItem, FormControl, InputLabel, List, ListItem, ListItemText,
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
-  Grid 
+  Grid, Button
 } from '@mui/material';
 import Link from 'next/link';
 
-// Icons
-import DownloadIcon from '@mui/icons-material/Download'; // Added Icon
+// (Removed DownloadIcon import)
 
 ChartJS.register(
   CategoryScale, LinearScale, PointElement, LineElement, BarElement, Title, Tooltip, Legend, TimeScale
@@ -53,7 +52,7 @@ export default function DashboardPage() {
 
   // UI State
   const [loading, setLoading] = useState(true);
-  const [generatingReport, setGeneratingReport] = useState(false); // New state for button loading
+  // (Removed generatingReport state)
 
   // --- Auth Protection ---
   useEffect(() => {
@@ -62,41 +61,7 @@ export default function DashboardPage() {
     }
   }, [currentUser, router]);
 
-  // --- Report Generation Handler ---
-  const handleGenerateReport = async () => {
-    setGeneratingReport(true);
-    setErrorMsg(''); // Clear previous errors
-    
-    try {
-      // 1. Request blob from backend
-      const response = await axiosInstance.get('/api/v1/report/generate', {
-        responseType: 'blob' // Critical: Tells axios to handle binary data
-      });
-
-      // 2. Create download link
-      const url = window.URL.createObjectURL(new Blob([response.data]));
-      const link = document.createElement('a');
-      link.href = url;
-      
-      // 3. Name the file with today's date
-      const dateStr = new Date().toISOString().split('T')[0];
-      link.setAttribute('download', `GuardianSense_Clinical_Report_${dateStr}.pdf`);
-      
-      // 4. Trigger download
-      document.body.appendChild(link);
-      link.click();
-      
-      // 5. Cleanup
-      link.parentNode.removeChild(link);
-      window.URL.revokeObjectURL(url);
-      
-    } catch (err) {
-      console.error("Report Generation Failed:", err);
-      setErrorMsg("Failed to generate report. Please try again.");
-    } finally {
-      setGeneratingReport(false);
-    }
-  };
+  // (Removed handleGenerateReport function)
 
   // --- Data Fetching ---
   useEffect(() => {
@@ -215,6 +180,8 @@ export default function DashboardPage() {
          <Tabs value={0} textColor="inherit" indicatorColor="secondary">
             <Tab label="Dashboard" component={Link} href="/" value={0} />
             <Tab label="Point Cloud" component={Link} href="/point-cloud" value={1} />
+            {/* Added New Tab */}
+            <Tab label="Clinical Reports" component={Link} href="/clinical-report" value={2} />
           </Tabs>
       </AppBar>
 
@@ -222,21 +189,9 @@ export default function DashboardPage() {
       <Box component="main" sx={{ flexGrow: 1, p: { xs: 2, md: 4 }, width: '100%' }}>
          {errorMsg && ( <Alert severity="error" sx={{ mb: 2 }}> {errorMsg} </Alert> )}
 
-        {/* --- Control Bar: Report Button & Time Selector --- */}
+        {/* --- Control Bar: Time Selector Only --- */}
         <Box sx={{ mb: 2, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 2 }}>
           
-          {/* NEW BUTTON ADDED HERE */}
-          <Button 
-            variant="contained" 
-            color="secondary" // Matches your theme contrast
-            startIcon={generatingReport ? <CircularProgress size={20} color="inherit" /> : <DownloadIcon />}
-            onClick={handleGenerateReport}
-            disabled={generatingReport}
-            sx={{ height: 40 }} // Align height with the input selector
-          >
-            {generatingReport ? 'Generating...' : 'Clinical Report'}
-          </Button>
-
           <FormControl sx={{ minWidth: 200 }} size="small">
             <InputLabel>Time Range</InputLabel>
             <Select 
