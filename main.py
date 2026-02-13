@@ -4,6 +4,7 @@ import datetime
 import time
 import json 
 import math 
+import requests 
 from fastapi import FastAPI, HTTPException, Depends, Security, status, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 from dotenv import load_dotenv
@@ -17,7 +18,7 @@ from influxdb_client.client.exceptions import InfluxDBError
 
 # Firebase
 import firebase_admin
-from firebase_admin import credentials, messaging, auth, firestore
+from firebase_admin import credentials, messaging, auth, firestore, storage
 from typing import List, Dict, Any, Optional
 import random
 
@@ -68,8 +69,12 @@ except Exception as e:
 try:
     user_cred = get_firebase_credentials()
     if not firebase_admin._apps:
-        firebase_admin.initialize_app(user_cred)
+        firebase_admin.initialize_app(user_cred, {
+            'storageBucket': os.getenv("FIREBASE_STORAGE_BUCKET") # getting storage bucket for PDF upload
+        })
+    # initialize firestore DB and storage bucket
     db = firestore.client()
+    bucket = storage.bucket() 
     print("Successfully connected to Firebase Admin & Firestore.")
 except Exception as e:
     print(f"Error connecting to Firebase: {e}")
@@ -464,6 +469,95 @@ def process_clinical_data(user_id: str, days: int = 1):
     
     return stats
     
+def generate_ai_summary(stats, risk_score):
+    """
+    Sends clinical stats to Cloudflare Workers AI (Llama-3) for summary 
+    """
+    # get CF credentials
+    account_id = os.getenv("CLOUDFLARE_ACCOUNT_ID")
+    api_token = os.getenv("CLOUDFLARE_API_TOKEN")
+
+    # verify that credentials were found, or return
+    if not account_id or not api_token:
+        return "AI summary unavailable (Cloudflare Config is Missing)"
+    
+    # use llama-3-8b-instruct to get a fast and cooncise medical summary
+    # url for calling model in CF
+    url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/@cf/meta/llama-3-8b-instruct"
+    # header containing my api token
+    headers = {"Authorization": f"Bearer {api_token}"}
+    # prompt passing risk score, number of falls detected, sit-to-stand transitions, active standing time ,and restless sleep events
+    prompt = f"""
+    Act as a clinical geriatric assistant. Analyze these daily metrics for a fall-risk patient:
+    - Fall Risk Score: {risk_score}/100 (100 is healthy, 0 is critical)
+    - Detected Falls: {stats['fall_count']}
+    - Sit-to-Stand Transitions: {stats['sts_transitions']} (Target: >10)
+    - Active (Standing) Time: {stats['active_hours']} hrs (Target: 4.0 hrs)
+    - Sleep Restlessness: {stats['restless_events']} events
+    
+    Write a STRICTLY 3-sentence summary of the patient's status. 
+    Sentence 1: Comment on fall risk and safety. 
+    Sentence 2: Comment on mobility/activity levels. 
+    Sentence 3: Specific recommendation.
+    Do not use markdown. Keep it professional.
+    """
+    # define AI payload containing the models role, and the users prompt
+    payload = {
+        "messages": [
+            {"role": "system", "content": "You are a helpful medical assistant."},
+            {"role": "user", "content": prompt}
+        ]
+    }
+
+    # call the model inside a try - except block
+    try:
+        response = requests.post(url, headers=headers, json=payload)
+        # get the result json
+        result = response.json()
+        # ensure that AI successfully send a response
+        if result.get('success'):
+            return result['result']['response'].strip()
+        else:
+            print(f"Cloudflare AI Error: {result}")
+            return "Clinical summary generation failed"
+    except Exception as e:
+        print(f"AI Request Failed: {e}")
+        return "AI services unavailable"
+
+def save_report_to_history(user_id, pdf_bytes, stats, risk_score, summary):
+    """
+    Upload PDF to firebase storage and save metadata to users record in firestore
+    """
+    if not bucket or not db:
+        # ensure we have the storage bucket and firestore db access
+        print("DB/Storage not initialized properly")
+        return None
+    
+    timestamp = int(time.time())
+    # define file name with user id, timestamp, append clinical report
+    filename = f"reports/{user_id}/{timestamp}_clinical_report.pdf"
+
+    # upload the PDF to firebase storage
+    blob = bucket.blob(filename)
+    blob.upload_from_string(pdf_bytes, content_type="application/pdf")
+    blob.make_public()
+    pdf_url = blob.public_url 
+
+    # upload metadata to firestore
+    report_data = {
+        "created_at": datetime.datetime.utcnow(),
+        "risk_score": risk_score,
+        "summary": summary,
+        "pdf_url": pdf_url,
+        "stats": stats,
+        "type": "daily clinical report"
+    }
+
+    # add to report subcollection
+    db.collection("users").document(user_id).collection("reports").add(report_data)
+
+    return report_data
+
 
 # --- API Endpoints ---
 @backend_app.get("/")
@@ -782,30 +876,69 @@ async def generate_clinical_report(user_data: Dict[str, Any] = Depends(get_curre
         active_hours=stats["active_hours"],
         sts_transitions=stats["sts_transitions"]
     )
-    
-    # 3. Generate PDF (NEW ORDER)
+
+    # 3. generate the AI summary
+    ai_summary = generate_ai_summary(stats, risk_score)
+
+    # 4. Generate PDF (NEW ORDER)
     pdf = GuardianSenseReport()
     pdf.add_page()
-    
     # A. Rings (Top)
     pdf.draw_activity_rings(stats)
-    
     # B. Stats Table (Middle)
     pdf.add_stats_table(stats)
-    
     # C. Score (Bottom)
     pdf.add_score_card(risk_score)
+    # D. add summary to PDF (at bottom)
+    pdf.set_y(265)
+    pdf.set_font('Arial', 'I', 10)
+    pdf.multi_cell(0, 5, f"AI Note: {ai_summary}", 0, 'C')
+
+    # Get PDF Bytes
+    pdf_output = pdf.output() # bytearray
     
-    # 4. Return as Stream
-    pdf_buffer = BytesIO()
-    pdf_output = pdf.output()
-    pdf_buffer.write(pdf_output)
-    pdf_buffer.seek(0)
+    # 5. Save to Storage & Database 
+    report_record = save_report_to_history(user_id, bytes(pdf_output), stats, risk_score, ai_summary)
     
-    filename = f"GuardianSense_Report_{user_id}_{int(time.time())}.pdf"
-    
-    return StreamingResponse(
-        pdf_buffer, 
-        media_type="application/pdf",
-        headers={"Content-Disposition": f"attachment; filename={filename}"}
-    )
+    if not report_record:
+        raise HTTPException(status_code=500, detail="Failed to save report.")
+        
+    # 6. Return JSON (Frontend will handle the viewing/downloading)
+    return {
+        "status": "success",
+        "report_url": report_record['pdf_url'],
+        "summary": ai_summary,
+        "risk_score": risk_score,
+        "generated_at": report_record['created_at']
+    }
+
+@backend_app.get("/api/v1/report/history")
+async def get_report_history(limit: int=10, user_data: Dict[str, Any] = Depends(get_current_user)):
+    # get user id
+    user_id = user_data.get("uid")
+    if not db: raise HTTPException(status_code=500, detail="DB Unavailable")
+
+    # query reports subcollection and order in DESC
+    try:
+        # query subcollection
+        docs = db.collection("users").document(user_id).collection("reports")\
+            .order_by("created_at", direction=firestore.Query.DESCENDING)\
+            .limit(limit).stream()
+        
+        history = []
+        for doc in docs:
+            data = doc.to_dict() # coonvert the doc json to dictionary
+            history.append({
+                "id": doc.id,
+                "created_at": data.get("created_at"),
+                "risk_score": data.get("risk_score"),
+                "summary": data.get("summary"),
+                "pdf_url": data.get("pdf_url")
+                })
+        
+        # return history list
+        return history
+    # handle exception
+    except Exception as e:
+        print(f"History Fetch Error: {e}")
+        return []
