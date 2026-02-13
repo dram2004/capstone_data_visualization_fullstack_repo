@@ -11,7 +11,7 @@ import Link from 'next/link';
 import {
   AppBar, Toolbar, Typography, Box, Button,
   Grid, Paper, List, ListItem, ListItemText, ListItemButton,
-  Chip, Divider, CircularProgress, Alert, Tabs, Tab, Container
+  Chip, Divider, CircularProgress, Alert, Tabs, Tab
 } from '@mui/material';
 
 // Icons
@@ -48,13 +48,11 @@ export default function ClinicalReportPage() {
     try {
       const res = await axiosInstance.get('/api/v1/report/history?limit=20');
       setReports(res.data);
-      // Auto-select the most recent report if available
       if (res.data.length > 0) {
         setSelectedReport(res.data[0]);
       }
     } catch (err) {
       console.error("Failed to fetch history", err);
-      // Don't show error to user immediately, just empty list
     } finally {
       setLoadingHistory(false);
     }
@@ -68,14 +66,13 @@ export default function ClinicalReportPage() {
       const res = await axiosInstance.get('/api/v1/report/generate');
       
       const newReport = {
-        id: 'new_gen_' + Date.now(), // Temp ID until refresh
+        id: 'new_gen_' + Date.now(), 
         created_at: res.data.generated_at || new Date().toISOString(),
         risk_score: res.data.risk_score,
         summary: res.data.summary,
         pdf_url: res.data.report_url
       };
 
-      // Add new report to top of list and select it
       setReports([newReport, ...reports]);
       setSelectedReport(newReport);
       
@@ -87,7 +84,6 @@ export default function ClinicalReportPage() {
     }
   };
 
-  // --- Helper: Format Date ---
   const formatDate = (dateString) => {
     if (!dateString) return 'Unknown Date';
     return new Date(dateString).toLocaleString('en-US', {
@@ -95,20 +91,20 @@ export default function ClinicalReportPage() {
     });
   };
 
-  // --- Helper: Risk Color ---
   const getRiskColor = (score) => {
-    if (score >= 80) return 'success'; // Green
-    if (score >= 60) return 'warning'; // Orange
-    return 'error';   // Red
+    // UPDATED LOGIC TO MATCH BACKEND: High Score = BAD (Red)
+    if (score < 30) return 'success'; // Green (Safe)
+    if (score < 70) return 'warning'; // Orange (Moderate)
+    return 'error';   // Red (High Risk)
   };
 
   if (!currentUser) return <CircularProgress sx={{ mt: 4, mx: 'auto', display: 'block' }} />;
 
   return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh' }}>
+    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden' }}>
       
       {/* --- Navigation Bar --- */}
-      <AppBar position="static">
+      <AppBar position="static" sx={{ zIndex: 1201 }}>
         <Toolbar>
           <Typography variant="h6" component="div" sx={{ flexGrow: 1 }}>
             GuardianSense (Logged in as: {currentUser.email})
@@ -123,85 +119,87 @@ export default function ClinicalReportPage() {
       </AppBar>
 
       {/* --- Main Layout --- */}
-      <Box sx={{ flexGrow: 1, p: 3, overflow: 'hidden' }}>
+      <Box sx={{ flexGrow: 1, p: 3, overflowY: 'auto', bgcolor: 'background.default' }}>
         {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
-        <Grid container spacing={3} sx={{ height: '100%' }}>
+        <Grid container spacing={3} sx={{ height: 'calc(100vh - 120px)' }}> 
           
-          {/* --- LEFT PANEL: History & Actions --- */}
-          <Grid item xs={12} md={4} lg={3} sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-            
-            {/* Generate Button */}
-            <Paper elevation={3} sx={{ p: 2, mb: 2, textAlign: 'center' }}>
-              <Button 
-                variant="contained" 
-                color="primary" 
-                size="large"
-                fullWidth
-                startIcon={generating ? <CircularProgress size={20} color="inherit"/> : <AddCircleOutlineIcon />}
-                onClick={handleGenerate}
-                disabled={generating}
-              >
-                {generating ? 'Analyzing...' : 'Generate New Report'}
-              </Button>
-              <Typography variant="caption" display="block" sx={{ mt: 1, color: 'text.secondary' }}>
-                Generates PDF + AI Summary
-              </Typography>
-            </Paper>
-
-            {/* History List */}
-            <Paper elevation={3} sx={{ flexGrow: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-              <Box sx={{ p: 2, borderBottom: 1, borderColor: 'divider', display: 'flex', alignItems: 'center' }}>
-                <HistoryIcon sx={{ mr: 1, color: 'text.secondary' }} />
-                <Typography variant="h6">Report History</Typography>
-              </Box>
+          {/* --- LEFT PANEL: History --- */}
+          <Grid item xs={12} md={4} lg={3} sx={{ height: '100%' }}>
+            <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', gap: 2 }}>
               
-              <List sx={{ flexGrow: 1, overflowY: 'auto' }}>
-                {loadingHistory ? (
-                  <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}>
-                    <CircularProgress size={30} />
-                  </Box>
-                ) : reports.length === 0 ? (
-                  <ListItem>
-                    <ListItemText primary="No reports found." secondary="Generate one above!" />
-                  </ListItem>
-                ) : (
-                  reports.map((report) => (
-                    <ListItemButton 
-                      key={report.id}
-                      selected={selectedReport?.id === report.id}
-                      onClick={() => setSelectedReport(report)}
-                      divider
-                    >
-                      <ListItemText 
-                        primary={formatDate(report.created_at)}
-                        secondary={
-                          <Typography variant="body2" noWrap sx={{ maxWidth: '200px' }}>
-                            {report.summary ? `AI: ${report.summary}` : "Click to view details"}
-                          </Typography>
-                        }
-                      />
-                      <Chip 
-                        label={report.risk_score} 
-                        color={getRiskColor(report.risk_score)} 
-                        size="small" 
-                        variant="outlined" 
-                        sx={{ fontWeight: 'bold' }}
-                      />
-                    </ListItemButton>
-                  ))
-                )}
-              </List>
-            </Paper>
+              {/* Generate Action */}
+              <Paper elevation={3} sx={{ p: 2, textAlign: 'center' }}>
+                <Button 
+                  variant="contained" 
+                  color="primary" 
+                  size="large"
+                  fullWidth
+                  startIcon={generating ? <CircularProgress size={20} color="inherit"/> : <AddCircleOutlineIcon />}
+                  onClick={handleGenerate}
+                  disabled={generating}
+                >
+                  {generating ? 'Analyzing...' : 'Generate New Report'}
+                </Button>
+                <Typography variant="caption" display="block" sx={{ mt: 1, color: 'text.secondary' }}>
+                  Generates PDF + AI Summary
+                </Typography>
+              </Paper>
+
+              {/* History List */}
+              <Paper elevation={3} sx={{ flexGrow: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+                <Box sx={{ p: 2, borderBottom: 1, borderColor: 'divider', display: 'flex', alignItems: 'center' }}>
+                  <HistoryIcon sx={{ mr: 1, color: 'text.secondary' }} />
+                  <Typography variant="h6">Report History</Typography>
+                </Box>
+                
+                <List sx={{ flexGrow: 1, overflowY: 'auto' }}>
+                  {loadingHistory ? (
+                    <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}>
+                      <CircularProgress size={30} />
+                    </Box>
+                  ) : reports.length === 0 ? (
+                    <ListItem>
+                      <ListItemText primary="No reports found." secondary="Generate one above!" />
+                    </ListItem>
+                  ) : (
+                    reports.map((report) => (
+                      <ListItemButton 
+                        key={report.id}
+                        selected={selectedReport?.id === report.id}
+                        onClick={() => setSelectedReport(report)}
+                        divider
+                      >
+                        <ListItemText 
+                          primary={formatDate(report.created_at)}
+                          secondary={
+                            <Typography variant="body2" noWrap sx={{ maxWidth: '200px' }}>
+                              Score: {report.risk_score}/100
+                            </Typography>
+                          }
+                        />
+                        <Chip 
+                          label={report.risk_score} 
+                          color={getRiskColor(report.risk_score)} 
+                          size="small" 
+                          variant="outlined" 
+                          sx={{ fontWeight: 'bold' }}
+                        />
+                      </ListItemButton>
+                    ))
+                  )}
+                </List>
+              </Paper>
+            </Box>
           </Grid>
 
-          {/* --- RIGHT PANEL: PDF Viewer & Details --- */}
+          {/* --- RIGHT PANEL: PDF Viewer --- */}
           <Grid item xs={12} md={8} lg={9} sx={{ height: '100%' }}>
             <Paper elevation={3} sx={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
               
               {selectedReport ? (
                 <>
-                  {/* Header: Score & Summary */}
+                  {/* Report Header */}
                   <Box sx={{ p: 2, borderBottom: 1, borderColor: 'divider', bgcolor: 'rgba(0,0,0,0.02)' }}>
                     <Grid container alignItems="center" spacing={2}>
                       <Grid item>
@@ -209,13 +207,13 @@ export default function ClinicalReportPage() {
                             icon={<AssessmentIcon />}
                             label={`Risk Score: ${selectedReport.risk_score}/100`} 
                             color={getRiskColor(selectedReport.risk_score)}
-                            sx={{ fontSize: '1rem', py: 2 }} 
+                            sx={{ fontSize: '1rem', py: 1 }} 
                           />
                       </Grid>
                       <Grid item xs>
                          {selectedReport.summary && (
                            <Alert icon={false} severity="info" sx={{ py: 0 }}>
-                             <strong>AI Summary:</strong> {selectedReport.summary}
+                             <strong>AI:</strong> {selectedReport.summary}
                            </Alert>
                          )}
                       </Grid>
@@ -227,15 +225,16 @@ export default function ClinicalReportPage() {
                           target="_blank"
                           download
                         >
-                          Download PDF
+                          Download
                         </Button>
                       </Grid>
                     </Grid>
                   </Box>
 
-                  {/* PDF Iframe */}
+                  {/* PDF Viewer - Key ensures refresh on switch */}
                   <Box sx={{ flexGrow: 1, bgcolor: '#525659' }}>
                     <iframe 
+                      key={selectedReport.id} 
                       src={selectedReport.pdf_url} 
                       width="100%" 
                       height="100%" 
