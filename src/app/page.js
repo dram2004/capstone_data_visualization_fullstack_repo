@@ -20,8 +20,7 @@ import {
   AppBar, Toolbar, Typography, Box, Paper, Card,
   CardContent, CircularProgress, Alert, Tabs, Tab, Button,
   Select, MenuItem, FormControl, InputLabel, List, ListItem, ListItemText,
-  Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
-  Grid 
+  Table, TableBody, TableCell, TableContainer, TableHead, TableRow
 } from '@mui/material';
 import Link from 'next/link';
 
@@ -85,7 +84,8 @@ export default function DashboardPage() {
 
           setLatestPosture(latestRes.data ? postureMap[latestRes.data.value] : "N/A");
 
-          const sortedTransData = transRes.data.sort((a, b) => new Date(a.time) - new Date(b.time));
+          // FIX: Use [...array] to prevent mutating state, ensuring a clean chronological sort
+          const sortedTransData = [...transRes.data].sort((a, b) => new Date(a.time).getTime() - new Date(b.time).getTime());
 
           setPostureTransitions({
             datasets: [{
@@ -171,6 +171,7 @@ export default function DashboardPage() {
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100%', overflow: 'hidden' }}>
+      
       {/* --- Navigation Bar --- */}
       <AppBar position="static" sx={{ flexShrink: 0, zIndex: 1201, width: '100%' }}>
         <Toolbar>
@@ -196,121 +197,121 @@ export default function DashboardPage() {
         width: '100%',
         boxSizing: 'border-box'
       }}>
-        {/* Inner Wrapper: Centers content and bounds max width on ultra-wides */}
-        <Box sx={{ width: '100%', maxWidth: '1800px', mx: 'auto', display: 'flex', flexDirection: 'column', height: '100%' }}>
-          {errorMsg && ( <Alert severity="error" sx={{ mb: 2, flexShrink: 0 }}> {errorMsg} </Alert> )}
+        {errorMsg && ( <Alert severity="error" sx={{ mb: 2, flexShrink: 0 }}> {errorMsg} </Alert> )}
 
-          {/* --- Control Bar --- */}
-          <Box sx={{ mb: 2, display: 'flex', justifyContent: 'flex-end', flexShrink: 0, width: '100%' }}>
-            <FormControl sx={{ minWidth: 200 }} size="small">
-              <InputLabel>Time Range</InputLabel>
-              <Select 
-                value={timeRange} 
-                label="Time Range" 
-                onChange={(e) => setTimeRange(parseFloat(e.target.value))}
-                sx={{ bgcolor: 'background.paper' }} // Ensure dropdown background is visible
-              >
-                <MenuItem value={0.0833}>Last 5 Minutes</MenuItem>
-                <MenuItem value={0.1666}>Last 10 Minutes</MenuItem>
-                <MenuItem value={0.5}>Last 30 Minutes</MenuItem>
-                <MenuItem value={1}>Last 1 Hour</MenuItem>
-                <MenuItem value={6}>Last 6 Hours</MenuItem>
-                <MenuItem value={12}>Last 12 Hours</MenuItem>
-                <MenuItem value={24}>Last 24 Hours</MenuItem>
-              </Select>
-            </FormControl>
+        {/* --- Control Bar --- */}
+        <Box sx={{ mb: 2, display: 'flex', justifyContent: 'flex-end', flexShrink: 0, width: '100%' }}>
+          <FormControl sx={{ minWidth: 200 }} size="small">
+            <InputLabel>Time Range</InputLabel>
+            <Select 
+              value={timeRange} 
+              label="Time Range" 
+              onChange={(e) => setTimeRange(parseFloat(e.target.value))}
+              sx={{ bgcolor: 'background.paper' }} 
+            >
+              <MenuItem value={0.0833}>Last 5 Minutes</MenuItem>
+              <MenuItem value={0.1666}>Last 10 Minutes</MenuItem>
+              <MenuItem value={0.5}>Last 30 Minutes</MenuItem>
+              <MenuItem value={1}>Last 1 Hour</MenuItem>
+              <MenuItem value={6}>Last 6 Hours</MenuItem>
+              <MenuItem value={12}>Last 12 Hours</MenuItem>
+              <MenuItem value={24}>Last 24 Hours</MenuItem>
+            </Select>
+          </FormControl>
+        </Box>
+
+        {/* --- DYNAMIC FLEX LAYOUT (Replaces Grid for perfect full-screen stretch) --- */}
+        <Box sx={{ 
+          display: 'flex', 
+          flexDirection: { xs: 'column', md: 'row' }, 
+          gap: 3, 
+          flexGrow: 1, 
+          overflow: 'hidden', 
+          width: '100%' 
+        }}> 
+          
+          {/* Left Column (Stats) - 25% Width */}
+          <Box sx={{ flex: '1 1 25%', display: 'flex', flexDirection: 'column', gap: 3, height: '100%', minWidth: 0 }}>
+            <Card sx={{ flexShrink: 0, width: '100%' }}>
+              <CardContent sx={{ pb: '16px !important' }}>
+                <Typography sx={{ fontSize: 14 }} color="text.secondary" gutterBottom>Most Recent Posture</Typography>
+                <Typography variant="h4" component="div">{latestPosture}</Typography>
+              </CardContent>
+            </Card>
+            
+            <Paper sx={{ flexGrow: 1, p: 2, display: 'flex', flexDirection: 'column', minHeight: 0, width: '100%' }}>
+              <Typography variant="h6" gutterBottom>Posture Breakdown</Typography>
+              <Box sx={{ flexGrow: 1, minHeight: 0, width: '100%' }}>
+                {posturePercentage ? <Bar options={percentageChartOptions} data={posturePercentage} /> : <CircularProgress />}
+              </Box>
+            </Paper>
+            
+            <Paper sx={{ flexGrow: 1, p: 2, display: 'flex', flexDirection: 'column', overflowY: 'auto', width: '100%' }}>
+              <Typography variant="h6" gutterBottom>Activity Stats</Typography>
+              <List dense sx={{ flexGrow: 1 }}>
+                {activityStats.map((stat, i) => (
+                  <ListItem key={i} disableGutters>
+                    <ListItemText primary={stat.description} secondary={stat.value} />
+                  </ListItem>
+                ))}
+              </List>
+            </Paper>
           </Box>
-
-          {/* --- Dynamic Grid Layout --- */}
-          <Grid container spacing={3} sx={{ flexGrow: 1, overflow: 'hidden', width: '100%', m: 0 }}> 
+          
+          {/* Right Column (Charts) - 75% Width */}
+          <Box sx={{ flex: '3 1 75%', display: 'flex', flexDirection: 'column', gap: 3, height: '100%', minWidth: 0 }}>
             
-            {/* Left Column (Stats) - Takes 3/12 width */}
-            <Grid item xs={12} md={3} sx={{ height: '100%' }}>
-              {/* Inner Flex Box handles vertical stretching safely */}
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3, height: '100%' }}>
-                <Card sx={{ flexShrink: 0, width: '100%' }}>
-                  <CardContent sx={{ pb: '16px !important' }}>
-                    <Typography sx={{ fontSize: 14 }} color="text.secondary" gutterBottom>Most Recent Posture</Typography>
-                    <Typography variant="h4" component="div">{latestPosture}</Typography>
-                  </CardContent>
-                </Card>
+            <Paper sx={{ flexGrow: 2, p: 2, display: 'flex', flexDirection: 'column', minHeight: 0, width: '100%' }}>
+              {/* Header & Custom Legend */}
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1, flexShrink: 0 }}>
+                <Typography variant="h6">
+                  Posture Transitions ({timeRange < 1 ? `Last ${Math.round(timeRange*60)}m` : `Last ${timeRange}h`})
+                </Typography>
                 
-                <Paper sx={{ flexGrow: 1, p: 2, display: 'flex', flexDirection: 'column', minHeight: 0, width: '100%' }}>
-                  <Typography variant="h6" gutterBottom>Posture Breakdown</Typography>
-                  <Box sx={{ flexGrow: 1, minHeight: 0, width: '100%' }}>
-                    {posturePercentage ? <Bar options={percentageChartOptions} data={posturePercentage} /> : <CircularProgress />}
-                  </Box>
-                </Paper>
-                
-                <Paper sx={{ flexGrow: 1, p: 2, display: 'flex', flexDirection: 'column', overflowY: 'auto', width: '100%' }}>
-                  <Typography variant="h6" gutterBottom>Activity Stats</Typography>
-                  <List dense sx={{ flexGrow: 1 }}>
-                    {activityStats.map((stat, i) => (
-                      <ListItem key={i} disableGutters>
-                        <ListItemText primary={stat.description} secondary={stat.value} />
-                      </ListItem>
-                    ))}
-                  </List>
-                </Paper>
-              </Box>
-            </Grid>
-            
-            {/* Right Column (Charts) - Takes 9/12 width */}
-            <Grid item xs={12} md={9} sx={{ height: '100%' }}>
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3, height: '100%' }}>
-                <Paper sx={{ flexGrow: 2, p: 2, display: 'flex', flexDirection: 'column', minHeight: 0, width: '100%' }}>
-                  {/* Header & Custom Legend */}
-                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1, flexShrink: 0 }}>
-                    <Typography variant="h6">
-                      Posture Transitions ({timeRange < 1 ? `Last ${Math.round(timeRange*60)}m` : `Last ${timeRange}h`})
-                    </Typography>
-                    
-                    {/* Custom Color Key */}
-                    <Box sx={{ display: 'flex', gap: 2 }}>
-                      {Object.entries(postureMap).reverse().map(([val, label]) => (
-                        <Box key={val} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                          <Box sx={{ width: 14, height: 14, bgcolor: postureColors[val], borderRadius: '50%' }} />
-                          <Typography variant="body2" color="text.secondary">{label}</Typography>
-                        </Box>
-                      ))}
+                {/* Custom Color Key */}
+                <Box sx={{ display: 'flex', gap: 2 }}>
+                  {Object.entries(postureMap).reverse().map(([val, label]) => (
+                    <Box key={val} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                      <Box sx={{ width: 14, height: 14, bgcolor: postureColors[val], borderRadius: '50%' }} />
+                      <Typography variant="body2" color="text.secondary">{label}</Typography>
                     </Box>
-                  </Box>
-
-                  {/* Line Chart */}
-                  <Box sx={{ flexGrow: 1, minHeight: 0, width: '100%' }}>
-                    {postureTransitions ? <Line options={transitionChartOptions} data={postureTransitions} /> : <CircularProgress />}
-                  </Box>
-                </Paper>
-                
-                <Paper sx={{ flexGrow: 1, p: 2, display: 'flex', flexDirection: 'column', minHeight: 0, width: '100%' }}>
-                  <Typography variant="h6" gutterBottom flexShrink={0}>Recent Fall Alerts</Typography>
-                  <TableContainer sx={{ flexGrow: 1, overflowY: 'auto' }}>
-                    <Table stickyHeader size="small" sx={{ width: '100%' }}>
-                      <TableHead>
-                        <TableRow>
-                          <TableCell>Time</TableCell>
-                          <TableCell>Location</TableCell>
-                          <TableCell>Notified?</TableCell>
-                        </TableRow>
-                      </TableHead>
-                      <TableBody>
-                        {fallLog.length > 0 ? fallLog.map((fall, index) => (
-                          <TableRow key={index}>
-                            <TableCell>{new Date(fall.time).toLocaleTimeString()}</TableCell>
-                            <TableCell>{fall.location}</TableCell>
-                            <TableCell>{fall.notified ? 'Yes' : 'No'}</TableCell>
-                          </TableRow>
-                        )) : (
-                          <TableRow><TableCell colSpan={3} align="center">No falls detected</TableCell></TableRow>
-                        )}
-                      </TableBody>
-                    </Table>
-                  </TableContainer>
-                </Paper>
+                  ))}
+                </Box>
               </Box>
-            </Grid>
 
-          </Grid>
+              {/* Line Chart - Note the key={timeRange} to fix the loop glitch! */}
+              <Box sx={{ flexGrow: 1, minHeight: 0, width: '100%' }}>
+                {postureTransitions ? <Line key={timeRange} options={transitionChartOptions} data={postureTransitions} /> : <CircularProgress />}
+              </Box>
+            </Paper>
+            
+            <Paper sx={{ flexGrow: 1, p: 2, display: 'flex', flexDirection: 'column', minHeight: 0, width: '100%' }}>
+              <Typography variant="h6" gutterBottom flexShrink={0}>Recent Fall Alerts</Typography>
+              <TableContainer sx={{ flexGrow: 1, overflowY: 'auto' }}>
+                <Table stickyHeader size="small" sx={{ width: '100%' }}>
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Time</TableCell>
+                      <TableCell>Location</TableCell>
+                      <TableCell>Notified?</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {fallLog.length > 0 ? fallLog.map((fall, index) => (
+                      <TableRow key={index}>
+                        <TableCell>{new Date(fall.time).toLocaleTimeString()}</TableCell>
+                        <TableCell>{fall.location}</TableCell>
+                        <TableCell>{fall.notified ? 'Yes' : 'No'}</TableCell>
+                      </TableRow>
+                    )) : (
+                      <TableRow><TableCell colSpan={3} align="center">No falls detected</TableCell></TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </Paper>
+
+          </Box>
         </Box>
       </Box>
       
