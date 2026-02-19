@@ -31,8 +31,8 @@ ChartJS.register(
 
 // --- Helper: Posture Mapping & Solid Colors ---
 const postureMap = { 0: "Laying", 1: "Sitting", 2: "Standing" };
-// Solid colors for the line chart (Teal, Blue, Yellow)
-const postureColors = { 0: '#4bc0c0', 1: '#36a2eb', 2: '#ffce56' };
+// Solid colors for the line chart (Crimson, Yellow, Blue)
+const postureColors = { 0: '#DC143C', 1: '#ffce56', 2: '#36a2eb' };
 
 export default function DashboardPage() {
   const { currentUser, logout } = useAuth();
@@ -85,18 +85,16 @@ export default function DashboardPage() {
 
           setLatestPosture(latestRes.data ? postureMap[latestRes.data.value] : "N/A");
 
-          // --- FIX 1: Sort data chronologically to prevent looping glitches ---
+          // Sort data chronologically to prevent looping glitches
           const sortedTransData = transRes.data.sort((a, b) => new Date(a.time) - new Date(b.time));
 
           setPostureTransitions({
-            // --- FIX 2: Use direct {x, y} coordinates instead of parallel arrays ---
             datasets: [{
               label: 'Posture',
               data: sortedTransData.map(p => ({
                 x: new Date(p.time),
                 y: p.value
               })),
-              // --- FIX 3: Segment coloring for multi-color lines ---
               segment: {
                 borderColor: (ctx) => {
                   const val = ctx.p0.parsed.y;
@@ -106,7 +104,7 @@ export default function DashboardPage() {
               stepped: true,
               pointBackgroundColor: sortedTransData.map(p => postureColors[p.value]),
               pointBorderColor: sortedTransData.map(p => postureColors[p.value]),
-              pointRadius: 4, // Shows dots at the transitions
+              pointRadius: 4, 
               pointHoverRadius: 7,
               borderWidth: 3,
               fill: false
@@ -156,7 +154,7 @@ export default function DashboardPage() {
         min: -0.5, max: 2.5 
       }
     },
-    plugins: { legend: { display: false } } // We are using a custom HTML legend instead
+    plugins: { legend: { display: false } } 
   };
 
   const percentageChartOptions = {
@@ -166,16 +164,17 @@ export default function DashboardPage() {
 
   if (!currentUser || loading) {
     return (
-      <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh' }}>
+      <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh', width: '100%' }}>
         <CircularProgress />
       </Box>
     );
   }
 
   return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden' }}>
+    // Fixed: Forced width: '100%' to stretch everything out. 
+    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100%', overflow: 'hidden' }}>
       {/* --- Navigation Bar --- */}
-      <AppBar position="static" sx={{ flexShrink: 0, zIndex: 1201 }}>
+      <AppBar position="static" sx={{ flexShrink: 0, zIndex: 1201, width: '100%' }}>
         <Toolbar>
           <Typography variant="h6" component="div" sx={{ flexGrow: 1 }}>
             GuardianSense (Logged in as: {currentUser.email})
@@ -189,19 +188,22 @@ export default function DashboardPage() {
           </Tabs>
       </AppBar>
 
-      {/* --- Main Content (Fills Screen, No Scrolling) --- */}
+      {/* --- Main Content (Fills Screen horizontally, No Scrolling) --- */}
+      {/* Fixed: Removed bgcolor override, forced width and boxSizing */}
       <Box component="main" sx={{ 
         flexGrow: 1, 
-        p: 2, 
+        p: 3, 
         display: 'flex', 
         flexDirection: 'column', 
+        alignItems: 'stretch', // Forces children to stretch full width
         overflow: 'hidden',
-        bgcolor: 'background.default'
+        width: '100%',
+        boxSizing: 'border-box'
       }}>
          {errorMsg && ( <Alert severity="error" sx={{ mb: 2, flexShrink: 0 }}> {errorMsg} </Alert> )}
 
         {/* --- Control Bar --- */}
-        <Box sx={{ mb: 2, display: 'flex', justifyContent: 'flex-end', flexShrink: 0 }}>
+        <Box sx={{ mb: 2, display: 'flex', justifyContent: 'flex-end', flexShrink: 0, width: '100%' }}>
           <FormControl sx={{ minWidth: 200 }} size="small">
             <InputLabel>Time Range</InputLabel>
             <Select 
@@ -221,26 +223,27 @@ export default function DashboardPage() {
         </Box>
 
         {/* --- Dynamic Grid Layout --- */}
-        <Grid container spacing={2} sx={{ flexGrow: 1, overflow: 'hidden' }}> 
+        {/* Fixed: ensuring the grid container properly claims 100% of the horizontal space */}
+        <Grid container spacing={3} sx={{ flexGrow: 1, overflow: 'hidden', width: '100%', m: 0 }}> 
           
           {/* Left Column (Stats) - Takes 3/12 width */}
-          <Grid item xs={12} md={3} sx={{ display: 'flex', flexDirection: 'column', gap: 2, height: '100%' }}>
+          <Grid item xs={12} md={3} sx={{ display: 'flex', flexDirection: 'column', gap: 3, height: '100%' }}>
             
-            <Card sx={{ flexShrink: 0 }}>
+            <Card sx={{ flexShrink: 0, width: '100%' }}>
               <CardContent sx={{ pb: '16px !important' }}>
                 <Typography sx={{ fontSize: 14 }} color="text.secondary" gutterBottom>Most Recent Posture</Typography>
                 <Typography variant="h4" component="div">{latestPosture}</Typography>
               </CardContent>
             </Card>
             
-            <Paper sx={{ flexGrow: 1, p: 2, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+            <Paper sx={{ flexGrow: 1, p: 2, display: 'flex', flexDirection: 'column', minHeight: 0, width: '100%' }}>
               <Typography variant="h6" gutterBottom>Posture Breakdown</Typography>
-              <Box sx={{ flexGrow: 1, minHeight: 0 }}>
+              <Box sx={{ flexGrow: 1, minHeight: 0, width: '100%' }}>
                 {posturePercentage ? <Bar options={percentageChartOptions} data={posturePercentage} /> : <CircularProgress />}
               </Box>
             </Paper>
             
-            <Paper sx={{ flexGrow: 1, p: 2, display: 'flex', flexDirection: 'column', overflowY: 'auto' }}>
+            <Paper sx={{ flexGrow: 1, p: 2, display: 'flex', flexDirection: 'column', overflowY: 'auto', width: '100%' }}>
               <Typography variant="h6" gutterBottom>Activity Stats</Typography>
               <List dense sx={{ flexGrow: 1 }}>
                 {activityStats.map((stat, i) => (
@@ -254,9 +257,9 @@ export default function DashboardPage() {
           </Grid>
           
           {/* Right Column (Charts) - Takes 9/12 width */}
-          <Grid item xs={12} md={9} sx={{ display: 'flex', flexDirection: 'column', gap: 2, height: '100%' }}>
+          <Grid item xs={12} md={9} sx={{ display: 'flex', flexDirection: 'column', gap: 3, height: '100%' }}>
             
-            <Paper sx={{ flexGrow: 2, p: 2, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+            <Paper sx={{ flexGrow: 2, p: 2, display: 'flex', flexDirection: 'column', minHeight: 0, width: '100%' }}>
               {/* Header & Custom Legend */}
               <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1, flexShrink: 0 }}>
                 <Typography variant="h6">
@@ -275,15 +278,15 @@ export default function DashboardPage() {
               </Box>
 
               {/* Line Chart */}
-              <Box sx={{ flexGrow: 1, minHeight: 0 }}>
+              <Box sx={{ flexGrow: 1, minHeight: 0, width: '100%' }}>
                 {postureTransitions ? <Line options={transitionChartOptions} data={postureTransitions} /> : <CircularProgress />}
               </Box>
             </Paper>
             
-            <Paper sx={{ flexGrow: 1, p: 2, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+            <Paper sx={{ flexGrow: 1, p: 2, display: 'flex', flexDirection: 'column', minHeight: 0, width: '100%' }}>
               <Typography variant="h6" gutterBottom flexShrink={0}>Recent Fall Alerts</Typography>
               <TableContainer sx={{ flexGrow: 1, overflowY: 'auto' }}>
-                <Table stickyHeader size="small">
+                <Table stickyHeader size="small" sx={{ width: '100%' }}>
                   <TableHead>
                     <TableRow>
                       <TableCell>Time</TableCell>
@@ -311,7 +314,7 @@ export default function DashboardPage() {
       </Box>
       
       {/* --- Footer --- */}
-      <Box component="footer" sx={{ p: 1, mt: 'auto', backgroundColor: 'rgba(30, 30, 30, 0.7)', flexShrink: 0 }}>
+      <Box component="footer" sx={{ p: 1, mt: 'auto', backgroundColor: 'rgba(30, 30, 30, 0.7)', flexShrink: 0, width: '100%' }}>
         <Typography variant="caption" color="text.secondary" align="center" display="block">
             GuardianSense System Status: Online
         </Typography>
