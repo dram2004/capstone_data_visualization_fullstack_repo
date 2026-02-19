@@ -18,22 +18,21 @@ import 'chartjs-adapter-date-fns';
 // MUI
 import {
   AppBar, Toolbar, Typography, Box, Paper, Card,
-  CardContent, CircularProgress, Alert, Tabs, Tab,
+  CardContent, CircularProgress, Alert, Tabs, Tab, Button,
   Select, MenuItem, FormControl, InputLabel, List, ListItem, ListItemText,
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
-  Grid, Button
+  Grid 
 } from '@mui/material';
 import Link from 'next/link';
-
-// (Removed DownloadIcon import)
 
 ChartJS.register(
   CategoryScale, LinearScale, PointElement, LineElement, BarElement, Title, Tooltip, Legend, TimeScale
 );
 
-// --- Helper: Posture Mapping ---
+// --- Helper: Posture Mapping & Solid Colors ---
 const postureMap = { 0: "Laying", 1: "Sitting", 2: "Standing" };
-const postureColors = { 0: 'rgba(75, 192, 192, 0.6)', 1: 'rgba(54, 162, 235, 0.6)', 2: 'rgba(255, 206, 86, 0.6)'};
+// Solid colors for the line chart (Teal, Blue, Yellow)
+const postureColors = { 0: '#4bc0c0', 1: '#36a2eb', 2: '#ffce56' };
 
 export default function DashboardPage() {
   const { currentUser, logout } = useAuth();
@@ -52,7 +51,6 @@ export default function DashboardPage() {
 
   // UI State
   const [loading, setLoading] = useState(true);
-  // (Removed generatingReport state)
 
   // --- Auth Protection ---
   useEffect(() => {
@@ -60,8 +58,6 @@ export default function DashboardPage() {
       router.push('/login');
     }
   }, [currentUser, router]);
-
-  // (Removed handleGenerateReport function)
 
   // --- Data Fetching ---
   useEffect(() => {
@@ -71,7 +67,6 @@ export default function DashboardPage() {
           const token = await getFirebaseToken();
           if (token) {
             await axiosInstance.post(`/api/v1/register-device`, { device_token: token });
-            console.log('FCM Token registered.');
           }
         } catch (err) { console.error('FCM registration failed:', err); }
       };
@@ -90,17 +85,31 @@ export default function DashboardPage() {
 
           setLatestPosture(latestRes.data ? postureMap[latestRes.data.value] : "N/A");
 
+          // --- FIX 1: Sort data chronologically to prevent looping glitches ---
+          const sortedTransData = transRes.data.sort((a, b) => new Date(a.time) - new Date(b.time));
+
           setPostureTransitions({
-            labels: transRes.data.map(p => new Date(p.time)),
+            // --- FIX 2: Use direct {x, y} coordinates instead of parallel arrays ---
             datasets: [{
               label: 'Posture',
-              data: transRes.data.map(p => p.value),
-              backgroundColor: transRes.data.map(p => postureColors[p.value]),
-              borderColor: transRes.data.map(p => postureColors[p.value]),
+              data: sortedTransData.map(p => ({
+                x: new Date(p.time),
+                y: p.value
+              })),
+              // --- FIX 3: Segment coloring for multi-color lines ---
+              segment: {
+                borderColor: (ctx) => {
+                  const val = ctx.p0.parsed.y;
+                  return postureColors[val] || postureColors[0];
+                }
+              },
               stepped: true,
-              pointRadius: 0,
-              pointHitRadius: 10,
-              borderWidth: 2,
+              pointBackgroundColor: sortedTransData.map(p => postureColors[p.value]),
+              pointBorderColor: sortedTransData.map(p => postureColors[p.value]),
+              pointRadius: 4, // Shows dots at the transitions
+              pointHoverRadius: 7,
+              borderWidth: 3,
+              fill: false
             }]
           });
 
@@ -133,10 +142,6 @@ export default function DashboardPage() {
     responsive: true, 
     maintainAspectRatio: false,
     animation: false,
-    elements: {
-      line: { tension: 0, borderWidth: 2 },
-      point: { radius: 0 }
-    },
     scales: {
       x: { 
         type: 'time', 
@@ -151,7 +156,7 @@ export default function DashboardPage() {
         min: -0.5, max: 2.5 
       }
     },
-    plugins: { legend: { display: false } }
+    plugins: { legend: { display: false } } // We are using a custom HTML legend instead
   };
 
   const percentageChartOptions = {
@@ -168,9 +173,9 @@ export default function DashboardPage() {
   }
 
   return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: '100vh', width: '100%' }}>
+    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden' }}>
       {/* --- Navigation Bar --- */}
-      <AppBar position="static">
+      <AppBar position="static" sx={{ flexShrink: 0, zIndex: 1201 }}>
         <Toolbar>
           <Typography variant="h6" component="div" sx={{ flexGrow: 1 }}>
             GuardianSense (Logged in as: {currentUser.email})
@@ -180,18 +185,23 @@ export default function DashboardPage() {
          <Tabs value={0} textColor="inherit" indicatorColor="secondary">
             <Tab label="Dashboard" component={Link} href="/" value={0} />
             <Tab label="Point Cloud" component={Link} href="/point-cloud" value={1} />
-            {/* Added New Tab */}
             <Tab label="Clinical Reports" component={Link} href="/clinical-report" value={2} />
           </Tabs>
       </AppBar>
 
-      {/* --- Main Content --- */}
-      <Box component="main" sx={{ flexGrow: 1, p: { xs: 2, md: 4 }, width: '100%' }}>
-         {errorMsg && ( <Alert severity="error" sx={{ mb: 2 }}> {errorMsg} </Alert> )}
+      {/* --- Main Content (Fills Screen, No Scrolling) --- */}
+      <Box component="main" sx={{ 
+        flexGrow: 1, 
+        p: 2, 
+        display: 'flex', 
+        flexDirection: 'column', 
+        overflow: 'hidden',
+        bgcolor: 'background.default'
+      }}>
+         {errorMsg && ( <Alert severity="error" sx={{ mb: 2, flexShrink: 0 }}> {errorMsg} </Alert> )}
 
-        {/* --- Control Bar: Time Selector Only --- */}
-        <Box sx={{ mb: 2, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 2 }}>
-          
+        {/* --- Control Bar --- */}
+        <Box sx={{ mb: 2, display: 'flex', justifyContent: 'flex-end', flexShrink: 0 }}>
           <FormControl sx={{ minWidth: 200 }} size="small">
             <InputLabel>Time Range</InputLabel>
             <Select 
@@ -210,85 +220,99 @@ export default function DashboardPage() {
           </FormControl>
         </Box>
 
-        <Grid container spacing={3} justifyContent="center"> 
+        {/* --- Dynamic Grid Layout --- */}
+        <Grid container spacing={2} sx={{ flexGrow: 1, overflow: 'hidden' }}> 
           
-          {/* Stats Column */}
-          <Grid item xs={12} md={3} container spacing={3} direction="column">
-            <Grid item>
-              <Card sx={{ height: '100%' }}>
-                <CardContent>
-                  <Typography sx={{ fontSize: 14 }} color="text.secondary" gutterBottom>Most Recent Posture</Typography>
-                  <Typography variant="h4" component="div">{latestPosture}</Typography>
-                </CardContent>
-              </Card>
-            </Grid>
-            <Grid item>
-              <Paper sx={{ p: 2, height: '35vh', minHeight: 300 }}>
-                <Typography variant="h6" gutterBottom>Posture Breakdown</Typography>
-                <Box sx={{ height: '90%' }}>
-                  {posturePercentage ? <Bar options={percentageChartOptions} data={posturePercentage} /> : <CircularProgress />}
-                </Box>
-              </Paper>
-            </Grid>
-            <Grid item>
-              <Paper sx={{ p: 2, height: '100%' }}>
-                <Typography variant="h6" gutterBottom>Activity Stats</Typography>
-                <List dense>
-                  {activityStats.map((stat, i) => (
-                    <ListItem key={i} disableGutters>
-                      <ListItemText primary={stat.description} secondary={stat.value} />
-                    </ListItem>
-                  ))}
-                </List>
-              </Paper>
-            </Grid>
+          {/* Left Column (Stats) - Takes 3/12 width */}
+          <Grid item xs={12} md={3} sx={{ display: 'flex', flexDirection: 'column', gap: 2, height: '100%' }}>
+            
+            <Card sx={{ flexShrink: 0 }}>
+              <CardContent sx={{ pb: '16px !important' }}>
+                <Typography sx={{ fontSize: 14 }} color="text.secondary" gutterBottom>Most Recent Posture</Typography>
+                <Typography variant="h4" component="div">{latestPosture}</Typography>
+              </CardContent>
+            </Card>
+            
+            <Paper sx={{ flexGrow: 1, p: 2, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+              <Typography variant="h6" gutterBottom>Posture Breakdown</Typography>
+              <Box sx={{ flexGrow: 1, minHeight: 0 }}>
+                {posturePercentage ? <Bar options={percentageChartOptions} data={posturePercentage} /> : <CircularProgress />}
+              </Box>
+            </Paper>
+            
+            <Paper sx={{ flexGrow: 1, p: 2, display: 'flex', flexDirection: 'column', overflowY: 'auto' }}>
+              <Typography variant="h6" gutterBottom>Activity Stats</Typography>
+              <List dense sx={{ flexGrow: 1 }}>
+                {activityStats.map((stat, i) => (
+                  <ListItem key={i} disableGutters>
+                    <ListItemText primary={stat.description} secondary={stat.value} />
+                  </ListItem>
+                ))}
+              </List>
+            </Paper>
+
           </Grid>
           
-          {/* Charts Column */}
-          <Grid item xs={12} md={9} container spacing={3} direction="column">
-            <Grid item>
-              <Paper sx={{ p: 2, height: '40vh', minHeight: 400 }}>
-                <Typography variant="h6" gutterBottom>
+          {/* Right Column (Charts) - Takes 9/12 width */}
+          <Grid item xs={12} md={9} sx={{ display: 'flex', flexDirection: 'column', gap: 2, height: '100%' }}>
+            
+            <Paper sx={{ flexGrow: 2, p: 2, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+              {/* Header & Custom Legend */}
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1, flexShrink: 0 }}>
+                <Typography variant="h6">
                   Posture Transitions ({timeRange < 1 ? `Last ${Math.round(timeRange*60)}m` : `Last ${timeRange}h`})
                 </Typography>
-                <Box sx={{ height: '90%' }}>
-                  {postureTransitions ? <Line options={transitionChartOptions} data={postureTransitions} /> : <CircularProgress />}
+                
+                {/* Custom Color Key */}
+                <Box sx={{ display: 'flex', gap: 2 }}>
+                  {Object.entries(postureMap).reverse().map(([val, label]) => (
+                    <Box key={val} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                      <Box sx={{ width: 14, height: 14, bgcolor: postureColors[val], borderRadius: '50%' }} />
+                      <Typography variant="body2" color="text.secondary">{label}</Typography>
+                    </Box>
+                  ))}
                 </Box>
-              </Paper>
-            </Grid>
-            <Grid item>
-              <Paper sx={{ p: 2, height: '35vh', minHeight: 350, display: 'flex', flexDirection: 'column' }}>
-                <Typography variant="h6" gutterBottom>Recent Fall Alerts</Typography>
-                <TableContainer sx={{ flexGrow: 1, overflowY: 'auto' }}>
-                  <Table stickyHeader size="small">
-                    <TableHead>
-                      <TableRow>
-                        <TableCell>Time</TableCell>
-                        <TableCell>Location</TableCell>
-                        <TableCell>Notified?</TableCell>
+              </Box>
+
+              {/* Line Chart */}
+              <Box sx={{ flexGrow: 1, minHeight: 0 }}>
+                {postureTransitions ? <Line options={transitionChartOptions} data={postureTransitions} /> : <CircularProgress />}
+              </Box>
+            </Paper>
+            
+            <Paper sx={{ flexGrow: 1, p: 2, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+              <Typography variant="h6" gutterBottom flexShrink={0}>Recent Fall Alerts</Typography>
+              <TableContainer sx={{ flexGrow: 1, overflowY: 'auto' }}>
+                <Table stickyHeader size="small">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Time</TableCell>
+                      <TableCell>Location</TableCell>
+                      <TableCell>Notified?</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {fallLog.length > 0 ? fallLog.map((fall, index) => (
+                      <TableRow key={index}>
+                        <TableCell>{new Date(fall.time).toLocaleTimeString()}</TableCell>
+                        <TableCell>{fall.location}</TableCell>
+                        <TableCell>{fall.notified ? 'Yes' : 'No'}</TableCell>
                       </TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {fallLog.length > 0 ? fallLog.map((fall, index) => (
-                        <TableRow key={index}>
-                          <TableCell>{new Date(fall.time).toLocaleTimeString()}</TableCell>
-                          <TableCell>{fall.location}</TableCell>
-                          <TableCell>{fall.notified ? 'Yes' : 'No'}</TableCell>
-                        </TableRow>
-                      )) : (
-                        <TableRow><TableCell colSpan={3} align="center">No falls detected</TableCell></TableRow>
-                      )}
-                    </TableBody>
-                  </Table>
-                </TableContainer>
-              </Paper>
-            </Grid>
+                    )) : (
+                      <TableRow><TableCell colSpan={3} align="center">No falls detected</TableCell></TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </Paper>
+
           </Grid>
         </Grid>
       </Box>
       
-      <Box component="footer" sx={{ p: 2, mt: 'auto', backgroundColor: 'rgba(30, 30, 30, 0.7)' }}>
-        <Typography variant="body2" color="text.secondary" align="center">
+      {/* --- Footer --- */}
+      <Box component="footer" sx={{ p: 1, mt: 'auto', backgroundColor: 'rgba(30, 30, 30, 0.7)', flexShrink: 0 }}>
+        <Typography variant="caption" color="text.secondary" align="center" display="block">
             GuardianSense System Status: Online
         </Typography>
       </Box>
