@@ -307,11 +307,11 @@ class GuardianSenseReport(FPDF):
         # Create a new page dedicated to the AI summary
         self.add_page()
         self.set_font('Arial', 'B', 14)
-        self.cell(0, 10, 'AI Clinical Analysis', 0, 1, 'L')
+        self.cell(0, 10, 'AI Clinical Analysis & Historical Trends', 0, 1, 'L')
         self.ln(5)
         
         self.set_font('Arial', '', 11)
-        # Use multi_cell to wrap text nicely
+        # Use multi_cell to wrap text nicely and handle newlines
         self.multi_cell(0, 7, summary)
 
 # --- Helper Functions ---
@@ -478,7 +478,7 @@ def process_clinical_data(user_id: str, days: int = 1):
     
     return stats
     
-def generate_ai_summary(stats, risk_score):
+def generate_ai_summary(stats, risk_score, historical_data=None):
     """
     Sends clinical stats to Cloudflare Workers AI (Llama-3) for summary 
     """
@@ -495,20 +495,36 @@ def generate_ai_summary(stats, risk_score):
     url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/@cf/meta/llama-3-8b-instruct"
     # header containing my api token
     headers = {"Authorization": f"Bearer {api_token}"}
-    # prompt passing risk score, number of falls detected, sit-to-stand transitions, active standing time ,and restless sleep events
+    
+    # Format Past Week Historical Data for the AI
+    history_text = ""
+    if historical_data and len(historical_data) > 0:
+        history_text = "Past Week History:\n"
+        for idx, h in enumerate(historical_data):
+            # Using idx to show relative days ago, since Llama is better with relative time
+            history_text += f"- {idx+1} days ago -> Score: {h['risk_score']}/100, Active: {h['active_hours']}hrs, Falls: {h['falls']}, Sit-to-Stands: {h['sts']}\n"
+    else:
+        history_text = "No prior historical data available for the past week."
+    
+    # prompt passing risk score, number of falls detected, sit-to-stand transitions, active standing time , restless sleep events, and week of hsitorical data
     prompt = f"""
     Act as a clinical geriatric assistant. Analyze these daily metrics for a fall-risk patient:
+    
+    TODAY'S METRICS:
     - Fall Risk Score: {risk_score}/100 (0 is Healthy/Safe, 100 is Critical/High Risk)
     - Detected Falls: {stats['fall_count']}
     - Sit-to-Stand Transitions: {stats['sts_transitions']} (Target: >10)
     - Active (Standing) Time: {stats['active_hours']} hrs (Target: 4.0 hrs)
     - Sleep Restlessness: {stats['restless_events']} events
     
-    Write a STRICTLY 3-sentence summary of the patient's status. 
-    Sentence 1: Comment on fall risk and safety. 
-    Sentence 2: Comment on mobility/activity levels. 
-    Sentence 3: Specific recommendation.
-    Do not use markdown. Keep it professional.
+    HISTORICAL CONTEXT:
+    {history_text}
+    
+    Write a detailed clinical summary structured EXACTLY in two paragraphs:
+    Paragraph 1 (Current Status): Analyze today's metrics, focusing on fall risk, mobility, and safety. Provide a specific recommendation.
+    Paragraph 2 (Historical Trends): Compare today to the historical context provided. Identify any anomalies, positive/negative trends, or significant changes in activity levels over the past week.
+    
+    Do not use markdown formatting (no asterisks). Keep the tone professional and clinical.
     """
     # define AI payload containing the models role, and the users prompt
     payload = {
@@ -874,11 +890,12 @@ async def get_activity_stats(hours: float = 24.0, user_data: Dict[str, Any] = De
 @backend_app.get("/api/v1/report/generate")
 async def generate_clinical_report(user_data: Dict[str, Any] = Depends(get_current_user)):
     user_id = user_data.get("uid")
+    if not db: raise HTTPException(status_code=500, detail="Firestore unavailable")
     
-    # 1. Fetch Data
+    # 1. Fetch Today's Data
     stats = process_clinical_data(user_id, days=1)
     
-    # 2. Calculate Score
+    # 2. Calculate Today's Score
     risk_score = calculate_fall_risk(
         fall_count=stats["fall_count"],
         restless_events=stats["restless_events"],
@@ -886,31 +903,52 @@ async def generate_clinical_report(user_data: Dict[str, Any] = Depends(get_curre
         sts_transitions=stats["sts_transitions"]
     )
 
-    # 3. generate the AI summary
-    ai_summary = generate_ai_summary(stats, risk_score)
+    # 3. Fetch Historical Data (Last 7 Days)
+    historical_data = []
+    try:
+        # Get past week's reports, ordered newest to oldest
+        seven_days_ago = datetime.datetime.utcnow() - datetime.timedelta(days=7)
+        past_reports = db.collection("users").document(user_id).collection("reports")\
+            .where("created_at", ">=", seven_days_ago)\
+            .order_by("created_at", direction=firestore.Query.DESCENDING)\
+            .limit(7).stream()
+            
+        for doc in past_reports:
+            data = doc.to_dict()
+            old_stats = data.get("stats", {})
+            historical_data.append({
+                "risk_score": data.get("risk_score", 0),
+                "active_hours": old_stats.get("active_hours", 0),
+                "falls": old_stats.get("fall_count", 0),
+                "sts": old_stats.get("sts_transitions", 0)
+            })
+    except Exception as e:
+        print(f"Warning: Failed to fetch history for AI context: {e}")
 
-    # 4. Generate PDF (NEW ORDER)
+    # 4. Generate the AI summary (passing historical data)
+    ai_summary = generate_ai_summary(stats, risk_score, historical_data)
+
+    # 5. Generate PDF
     pdf = GuardianSenseReport()
     pdf.add_page()
-    # A. Rings (Top)
+    
+    # Page 1: Graphics and Tables
     pdf.draw_activity_rings(stats)
-    # B. Stats Table (Middle)
     pdf.add_stats_table(stats)
-    # C. Score (Bottom)
     pdf.add_score_card(risk_score)
-    # D. add summary to PDF 
+    
+    # Page 2: AI Analysis & Trends (Replaces the cramped bottom-of-page logic)
     pdf.add_ai_summary_page(ai_summary)
 
     # Get PDF Bytes
-    pdf_output = pdf.output() # bytearray
+    pdf_output = pdf.output() 
     
-    # 5. Save to Storage & Database 
+    # 6. Save to Storage & Database 
     report_record = save_report_to_history(user_id, bytes(pdf_output), stats, risk_score, ai_summary)
     
     if not report_record:
         raise HTTPException(status_code=500, detail="Failed to save report.")
         
-    # 6. Return JSON (Frontend will handle the viewing/downloading)
     return {
         "status": "success",
         "report_url": report_record['pdf_url'],
