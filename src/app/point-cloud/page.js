@@ -4,6 +4,7 @@ import { useEffect, useState, useMemo } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import axiosInstance from '@/utils/axiosInstance'; // Added for posture fetching
 
 // MUI IMPORTS:
 import AppBar from '@mui/material/AppBar';
@@ -22,25 +23,19 @@ import * as THREE from 'three';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, Grid, Stars } from '@react-three/drei';
 
+// --- Helper: Posture Mapping ---
+const postureMap = { 0: "Laying", 1: "Sitting", 2: "Standing" };
+
 // --- 3D Scene Component ---
 function PointCloudScene({ points }) {
   const geometry = useMemo(() => {
     if (!points || points.length === 0) return null;
     const geom = new THREE.BufferGeometry();
-    // Flatten array if needed, though usually points comes as [x,y,z] arrays
-    // If your backend sends [[x,y,z], [x,y,z]], we need to flat() it for BufferAttribute
     const flatPoints = points.flat(); 
     const vertices = new Float32Array(flatPoints);
     geom.setAttribute('position', new THREE.BufferAttribute(vertices, 3));
     
-    // STEP 1: The "Stand Up" Move
-    // This rotates -90 deg on X. It is the ONLY way to make the ROS Z-axis (Up) 
-    // become the Three.js Y-axis (Up). The floor will be flat after this.
     geom.rotateX(-Math.PI / 2);
-
-    // STEP 2: The "Spin" Move
-    // Now that it's standing up, we rotate around Y (Vertical) to align the walls.
-    // Try -90 degrees (Math.PI / 2) first.
     geom.rotateY(-Math.PI / 2);
     
     geom.center(); 
@@ -49,25 +44,20 @@ function PointCloudScene({ points }) {
 
   return (
     <Canvas camera={{ position: [3, 3, 5], fov: 50 }}>
-      {/* 1. Immersive Background */}
       <color attach="background" args={['#050505']} />
       <fog attach="fog" args={['#050505', 5, 20]} /> 
       
-      {/* 2. Lighting */}
       <ambientLight intensity={0.5} />
       <pointLight position={[10, 10, 10]} intensity={1} color="#00ffff" />
       <pointLight position={[-10, 5, 10]} intensity={0.5} color="#ff00ff" />
       
-      {/* 3. The Point Cloud */}
       {geometry && (
         <points>
           <primitive attach="geometry" object={geometry} />
-          {/* Cyan points look better on dark backgrounds than white */}
           <pointsMaterial size={0.03} color="#00ffff" sizeAttenuation={true} />
         </points>
       )}
 
-      {/* 4. Context Grid (Floor) */}
       <Grid 
         args={[20, 20]} 
         position={[0, -1, 0]} 
@@ -78,10 +68,7 @@ function PointCloudScene({ points }) {
         fadeStrength={1}
       />
       
-      {/* 5. Subtle Stars for depth */}
       <Stars radius={100} depth={50} count={5000} factor={4} saturation={0} fade speed={1} />
-
-      {/* 6. Controls */}
       <OrbitControls makeDefault autoRotate={false} minDistance={1} maxDistance={20} />
     </Canvas>
   );
@@ -95,7 +82,40 @@ export default function PointCloudPage() {
   const [points, setPoints] = useState([]);
   const [connectionStatus, setConnectionStatus] = useState('Connecting...');
   const [lastPing, setLastPing] = useState(null);
+  const [latestPosture, setLatestPosture] = useState("Loading...");
 
+  // 1. Load cached points on mount (Persistence)
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const cached = sessionStorage.getItem('last_point_cloud');
+      if (cached) {
+        try { setPoints(JSON.parse(cached)); } catch (e) {}
+      }
+    }
+  }, []);
+
+  // 2. Fetch Latest Posture (Polling)
+  useEffect(() => {
+    if (!currentUser) return;
+
+    const fetchPosture = async () => {
+      try {
+        const res = await axiosInstance.get(`/api/v1/query/latest-posture`);
+        if (res.data) {
+            setLatestPosture(postureMap[res.data.value] || "Unknown");
+        }
+      } catch (err) {
+        console.error("Failed to fetch posture:", err);
+      }
+    };
+
+    fetchPosture(); // Fetch immediately
+    const interval = setInterval(fetchPosture, 5000); // Update every 5 seconds
+
+    return () => clearInterval(interval);
+  }, [currentUser]);
+
+  // 3. WebSocket Connection
   useEffect(() => {
     if (!currentUser) {
       router.push('/login');
@@ -106,8 +126,6 @@ export default function PointCloudPage() {
     const wsUrl = apiUrl.replace(/^http/, 'ws');
     const FINAL_URL = `${wsUrl}/ws/viewer`;
 
-    console.log(`Attempting WebSocket connection to: ${FINAL_URL}`);
-    
     let websocket;
     try {
         websocket = new WebSocket(FINAL_URL);
@@ -115,18 +133,23 @@ export default function PointCloudPage() {
         websocket.onopen = () => setConnectionStatus('ONLINE');
         
         websocket.onmessage = (event) => {
-        try {
-            const parsedPoints = JSON.parse(event.data);
-            setPoints(parsedPoints);
-            setLastPing(new Date().toLocaleTimeString());
-        } catch (e) {
-            console.error("Parse error:", e);
-        }
+          try {
+              const parsedPoints = JSON.parse(event.data);
+              
+              // Only update if we received valid points to prevent clearing the screen
+              if (parsedPoints && parsedPoints.length > 0) {
+                  setPoints(parsedPoints);
+                  sessionStorage.setItem('last_point_cloud', event.data); // Cache it
+                  setLastPing(new Date().toLocaleTimeString());
+              }
+          } catch (e) {
+              console.error("Parse error:", e);
+          }
         };
 
         websocket.onerror = (err) => {
-        console.error('WebSocket Error:', err);
-        setConnectionStatus('ERROR');
+          console.error('WebSocket Error:', err);
+          setConnectionStatus('ERROR');
         };
 
         websocket.onclose = () => setConnectionStatus('OFFLINE');
@@ -139,11 +162,10 @@ export default function PointCloudPage() {
     };
   }, [currentUser, router]);
 
-  // Determine Status Color
   const getStatusColor = () => {
-      if (connectionStatus === 'ONLINE') return '#00ff00'; // Green
-      if (connectionStatus === 'ERROR') return '#ff0000'; // Red
-      return '#ffff00'; // Yellow
+      if (connectionStatus === 'ONLINE') return '#00ff00'; 
+      if (connectionStatus === 'ERROR') return '#ff0000'; 
+      return '#ffff00'; 
   };
 
   if (!currentUser) {
@@ -157,7 +179,7 @@ export default function PointCloudPage() {
   return (
      <Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden', bgcolor: '#121212' }}>
       
-      {/* --- 1. Navbar (Fixed Top) --- */}
+      {/* --- 1. Navbar --- */}
       <AppBar position="static" color="default" sx={{ bgcolor: '#1a1a1a', borderBottom: '1px solid #333' }}>
         <Toolbar variant="dense">
           <Typography variant="h6" component="div" sx={{ flexGrow: 1, color: '#fff', fontFamily: 'monospace', fontWeight: 700 }}>
@@ -167,6 +189,7 @@ export default function PointCloudPage() {
           <Tabs value={1} textColor="secondary" indicatorColor="secondary">
             <Tab label="Dashboard" component={Link} href="/" sx={{ color: '#aaa' }} />
             <Tab label="Live Stream" component={Link} href="/point-cloud" sx={{ color: '#fff' }} />
+            <Tab label="Clinical Reports" component={Link} href="/clinical-report" sx={{ color: '#aaa' }} />
           </Tabs>
 
           <Button color="error" size="small" onClick={() => logout()} sx={{ ml: 2 }}>
@@ -175,7 +198,7 @@ export default function PointCloudPage() {
         </Toolbar>
       </AppBar>
 
-      {/* --- 2. Main Content (Fills remaining height) --- */}
+      {/* --- 2. Main Content --- */}
       <Box sx={{ flexGrow: 1, position: 'relative' }}>
         
         {/* --- HUD Overlay: Top Left (Status) --- */}
@@ -184,7 +207,7 @@ export default function PointCloudPage() {
             top: 20, 
             left: 20, 
             zIndex: 10,
-            pointerEvents: 'none' // Clicks pass through to 3D view
+            pointerEvents: 'none' 
         }}>
             <Paper sx={{ 
                 p: 2, 
@@ -192,7 +215,7 @@ export default function PointCloudPage() {
                 backdropFilter: 'blur(4px)',
                 border: '1px solid #333',
                 color: '#fff',
-                minWidth: '200px'
+                minWidth: '220px'
             }}>
                 <Box sx={{ display: 'flex', alignItems: 'center', mb: 1 }}>
                     <CircleIcon sx={{ fontSize: 12, color: getStatusColor(), mr: 1, boxShadow: `0 0 8px ${getStatusColor()}` }} />
@@ -206,6 +229,13 @@ export default function PointCloudPage() {
                 <Typography variant="caption" display="block" sx={{ fontFamily: 'monospace', color: '#aaa' }}>
                     LAST UPDATE: {lastPing || 'Waiting...'}
                 </Typography>
+                
+                {/* New Posture Display */}
+                <Box sx={{ mt: 1.5, pt: 1.5, borderTop: '1px solid #333' }}>
+                    <Typography variant="caption" display="block" sx={{ fontFamily: 'monospace', color: '#aaa' }}>
+                        POSTURE: <span style={{ color: '#00ffff', fontWeight: 'bold', fontSize: '1.1em' }}>{latestPosture}</span>
+                    </Typography>
+                </Box>
             </Paper>
         </Box>
 
@@ -223,7 +253,7 @@ export default function PointCloudPage() {
             </Typography>
         </Box>
 
-        {/* --- 3D Canvas (Fills the Box) --- */}
+        {/* --- 3D Canvas --- */}
         <Box sx={{ width: '100%', height: '100%' }}>
             <PointCloudScene points={points} />
         </Box>
