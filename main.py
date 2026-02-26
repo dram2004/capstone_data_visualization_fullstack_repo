@@ -531,7 +531,8 @@ def generate_ai_summary(stats, risk_score, historical_data=None):
         "messages": [
             {"role": "system", "content": "You are a helpful medical assistant."},
             {"role": "user", "content": prompt}
-        ]
+        ],
+        "max_tokens": 1000 # make sure it doesnt cut off AI response 
     }
 
     # call the model inside a try - except block
