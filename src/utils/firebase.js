@@ -81,7 +81,20 @@ export const onForegroundMessage = (callback) => {
     if (messagingInstance) {
       onMessage(messagingInstance, (payload) => {
         console.log('Foreground message received: ', payload);
-        callback(payload);
+        
+        // --- ⏱️ LATENCY CALCULATION ---
+        // Ensure the backend actually attached the send_time before doing math
+        if (payload.data && payload.data.send_time) {
+            const receiveTime = Date.now();
+            const sendTime = parseInt(payload.data.send_time, 10);
+            const latency = receiveTime - sendTime;
+            
+            console.log(`🚨 FALL DETECTED IN: ${payload.data.location || 'Unknown'}`);
+            console.log(`⏱️ End-to-End FCM Latency: ${latency} ms`);
+        }
+        // ------------------------------
+
+        callback(payload); // Passes the payload to your UI dashboard components
       });
     }
   };
