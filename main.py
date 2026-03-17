@@ -331,7 +331,7 @@ async def log_2_DB(measurement: str, tags: dict, fields: dict, timestamp: Option
     except Exception as e:
         print(f"Error logging to InfluxDB: {e}")
 
-async def send_FCM_alert(token: str, user_id: str, location: str):
+async def send_FCM_alert(token: str, user_id: str, location: str, send_time_ms: str):
     try:
         send_time_ms = str(int(time.time() * 1000))
         message = messaging.Message(
@@ -662,7 +662,9 @@ async def trigger_ml_alert(alert: MLEmergencyAlert, is_authenticated: bool = Dep
     
     notified = False
     if token:
-        resp = await send_FCM_alert(token, user_id, location)
+        # get time in ms
+        send_time_ms = int(time.time()*1000)
+        resp = await send_FCM_alert(token, user_id, location, send_time_ms)
         notified = resp is not None
     
     call_initiated = False
