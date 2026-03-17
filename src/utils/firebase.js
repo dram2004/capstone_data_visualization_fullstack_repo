@@ -84,9 +84,9 @@ export const onForegroundMessage = (callback) => {
         
         // --- ⏱️ LATENCY CALCULATION ---
         // Ensure the backend actually attached the send_time before doing math
-        if (payload.data && payload.data.send_time) {
+        if (payload.data && payload.data.sent_timestamp) {
             const receiveTime = Date.now();
-            const sendTime = parseInt(payload.data.send_time, 10);
+            const sendTime = parseInt(payload.data.sent_timestamp, 10);
             const latency = receiveTime - sendTime;
             
             console.log(`🚨 FALL DETECTED IN: ${payload.data.location || 'Unknown'}`);
