@@ -331,14 +331,14 @@ async def log_2_DB(measurement: str, tags: dict, fields: dict, timestamp: Option
     except Exception as e:
         print(f"Error logging to InfluxDB: {e}")
 
-async def send_FCM_alert(token: str, user_id: str, location: str, send_time_ms: str):
+async def send_FCM_alert(token: str, user_id: str, location: str, send_time_ms: int):
     try:
-        send_time_ms = str(int(time.time() * 1000))
+    
         message = messaging.Message(
             data={
                 "title": "🚨 EMERGENCY: Fall Detected! 🚨",
                 "body": f"Potential fall detected for user {user_id} near {location}.",
-                "sent_timestamp": send_time_ms
+                "sent_timestamp": str(send_time_ms)
             },
             android=messaging.AndroidConfig(priority="high"),
             apns=messaging.APNSConfig(
