@@ -692,8 +692,8 @@ async def trigger_ml_alert(alert: MLEmergencyAlert, is_authenticated: bool = Dep
 async def get_posture_transitions(hours: float = 24.0, user_data: Dict[str, Any] = Depends(get_current_user)):
     user_id = user_data.get("uid")
     
-    if hours <= 0.2:   window_period = "10s"
-    elif hours <= 1.0: window_period = "1m"
+    if hours <= 1.0:   window_period = "5s"
+    elif hours <= 12.0: window_period = "1m"
     else:              window_period = "5m"
 
     range_str = get_flux_duration(hours)
